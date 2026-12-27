@@ -1,8 +1,27 @@
+import { lazy, Suspense } from 'react'
+import { Spin } from 'antd'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { NotFoundPage } from '../components/common/NotFoundPage'
-import { PagePlaceholder } from '../components/common/PagePlaceholder'
 import { AppShell } from '../components/layout/AppShell'
-import { DashboardPlaceholder } from '../features/dashboard/DashboardPlaceholder'
+
+const DashboardPlaceholder = lazy(() =>
+  import('../features/dashboard/DashboardPlaceholder').then(
+    ({ DashboardPlaceholder: page }) => ({ default: page }),
+  ),
+)
+const PagePlaceholder = lazy(() =>
+  import('../components/common/PagePlaceholder').then(({ PagePlaceholder: page }) => ({
+    default: page,
+  })),
+)
+
+function PageLoading() {
+  return (
+    <div className="pqi-page-loading" role="status" aria-label="Loading page">
+      <Spin />
+    </div>
+  )
+}
 
 const temporarySections = [
   {
@@ -43,13 +62,22 @@ export function AppRouter() {
       <Routes>
         <Route path="/" element={<AppShell />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="dashboard" element={<DashboardPlaceholder />} />
+          <Route
+            path="dashboard"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <DashboardPlaceholder />
+              </Suspense>
+            }
+          />
           {temporarySections.map(({ path, title, description }) => (
             <Route
               key={path}
               path={path}
               element={
-                <PagePlaceholder title={title} description={description} />
+                <Suspense fallback={<PageLoading />}>
+                  <PagePlaceholder title={title} description={description} />
+                </Suspense>
               }
             />
           ))}

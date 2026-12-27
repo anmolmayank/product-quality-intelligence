@@ -62,6 +62,11 @@ body {
 
 .pqi-header-copy {
   min-width: 0;
+  flex: 1;
+}
+
+.pqi-mobile-menu-button {
+  flex: 0 0 auto;
 }
 
 .pqi-content {
@@ -72,6 +77,12 @@ body {
 
 .pqi-placeholder-card {
   min-height: 220px;
+}
+
+.pqi-page-loading {
+  display: grid;
+  min-height: 220px;
+  place-items: center;
 }
 
 @media (max-width: 576px) {
