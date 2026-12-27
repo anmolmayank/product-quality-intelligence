@@ -100,6 +100,30 @@ Provide an interactive dashboard with:
 - Root cause analysis insights.
 - CAPA tracking.
 
+## Backend API
+
+The versioned API currently provides:
+
+- `POST /api/v1/ingestion/batches`, batch status lookup, and per-file retries.
+- Local embedding generation, similarity search, and rebuildable defect clusters.
+- Deterministic risk assessments with explicit safety escalation.
+- Evidence-cited Five-Why generation through local Ollama, insufficient-evidence
+  handling, and human review.
+- CAPA actions with status history and verification-evidence requirements.
+- Paginated source-record retrieval and summary, trend, Pareto, and CAPA analytics.
+
+SQLite remains the source of truth; uploaded files stay under the configured local
+upload directory. Application startup does not create or migrate database tables.
+Apply schema changes through Alembic.
+
+Semantic inference is lazy and local-only. Sentence Transformers and the configured
+embedding model must be installed/cached locally before generating embeddings. FAISS
+is used when available; otherwise similarity search explicitly reports its exact
+cosine fallback. Clustering currently uses a deterministic cosine-distance DBSCAN
+implementation. Missing embedding dependencies produce an explicit unavailable
+response rather than silent substitute embeddings. No dependencies were installed
+for this implementation.
+
 ## Technology Stack
 
 | Layer | Technology |
@@ -179,21 +203,11 @@ This is a development target and will be validated through benchmarking.
 
 ## Project Status
 
-The project is under active development.
-
-- [x] Repository initialization.
-- [x] Initial project documentation.
-- [x] Backend health endpoint.
-- [x] Initial health endpoint test.
-- [ ] Backend configuration and database foundation.
-- [ ] Multi-source CSV ingestion.
-- [ ] Data validation and duplicate detection.
-- [ ] Semantic similarity and clustering.
-- [ ] Quality-risk prioritization.
-- [ ] Evidence-based Five-Why analysis.
-- [ ] CAPA management.
-- [ ] Frontend dashboard.
-- [ ] End-to-end testing and performance benchmarking.
+Backend API foundations and the ingestion-to-quality-analysis workflows are
+implemented and covered by automated backend tests. The React dashboard remains
+unimplemented. The 1,000-record/two-minute objective has not yet been claimed:
+measurements must include locally installed embedding dependencies and report each
+processing stage independently.
 
 ## License
 

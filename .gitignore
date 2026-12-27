@@ -68,7 +68,7 @@ data/indexes/*
 # ==========================================
 # AI models and generated artifacts
 # ==========================================
-models/
+/backend/models/
 *.faiss
 *.npy
 *.npz
