@@ -1,15 +1,16 @@
 """Lazy local sentence embedding and vector retrieval services."""
 
-import hashlib
 import importlib
+import importlib.util
 import json
 import math
 import os
+import subprocess
+import sys
 import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Protocol, cast
-from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -187,68 +188,74 @@ def cosine_similarity(left: list[float], right: list[float]) -> float:
     return max(-1.0, min(1.0, numerator / (left_norm * right_norm)))
 
 
-def _persisted_faiss_index(
+def _faiss_search(
     model_name: str,
     dimension: int,
     record_ids: list[int],
     vectors: list[list[float]],
-) -> tuple[object, object, object] | None:
-    try:
-        faiss = importlib.import_module("faiss")
-        numpy = importlib.import_module("numpy")
-    except ImportError:
+    query_vector: list[float],
+    query_record_id: int,
+    top_k: int,
+) -> list[tuple[int, float]] | None:
+    if (
+        importlib.util.find_spec("faiss") is None
+        or importlib.util.find_spec("numpy") is None
+    ):
         return None
 
     settings = get_settings()
-    directory = settings.VECTOR_INDEX_DIRECTORY.resolve()
-    model_key = hashlib.sha256(model_name.encode("utf-8")).hexdigest()[:16]
-    index_path = directory / f"pqi-{model_key}.faiss"
-    metadata_path = directory / f"pqi-{model_key}.json"
-    index: object | None = None
+    request_payload = json.dumps(
+        {
+            "model_name": model_name,
+            "dimension": dimension,
+            "record_ids": record_ids,
+            "vectors": vectors,
+            "query_vector": query_vector,
+            "query_record_id": query_record_id,
+            "top_k": top_k,
+            "index_directory": str(settings.VECTOR_INDEX_DIRECTORY.resolve()),
+        },
+        separators=(",", ":"),
+    )
+    worker_environment = os.environ.copy()
+    worker_environment.setdefault("OMP_NUM_THREADS", "1")
+    try:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "app.services.semantic.faiss_worker",
+            ],
+            input=request_payload,
+            capture_output=True,
+            check=False,
+            cwd=Path(__file__).resolve().parents[3],
+            env=worker_environment,
+            text=True,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise RuntimeError(f"FAISS worker could not complete: {error}") from error
+    if completed.returncode != 0:
+        detail = completed.stderr.strip()[-1000:]
+        raise RuntimeError(f"FAISS worker failed: {detail}")
 
     try:
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        response = json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("FAISS worker returned invalid JSON") from error
+    if not isinstance(response, dict) or not isinstance(response.get("results"), list):
+        raise RuntimeError("FAISS worker returned an invalid response")
+    results: list[tuple[int, float]] = []
+    for result in response["results"]:
         if (
-            isinstance(metadata, dict)
-            and metadata.get("model_name") == model_name
-            and metadata.get("dimension") == dimension
-            and metadata.get("record_ids") == record_ids
+            not isinstance(result, dict)
+            or not isinstance(result.get("record_id"), int)
+            or not isinstance(result.get("score"), (int, float))
         ):
-            loaded_index = faiss.read_index(str(index_path))
-            if loaded_index.d == dimension and loaded_index.ntotal == len(record_ids):
-                index = loaded_index
-    except (OSError, json.JSONDecodeError, RuntimeError, TypeError):
-        pass
-
-    if index is None:
-        directory.mkdir(parents=True, exist_ok=True)
-        index = faiss.IndexFlatIP(dimension)
-        if vectors:
-            matrix = numpy.asarray(vectors, dtype="float32")
-            index.add(matrix)
-
-        temporary_index = directory / f".{index_path.name}.{uuid4().hex}.tmp"
-        temporary_metadata = directory / f".{metadata_path.name}.{uuid4().hex}.tmp"
-        try:
-            faiss.write_index(index, str(temporary_index))
-            temporary_metadata.write_text(
-                json.dumps(
-                    {
-                        "model_name": model_name,
-                        "dimension": dimension,
-                        "record_ids": record_ids,
-                    },
-                    separators=(",", ":"),
-                ),
-                encoding="utf-8",
-            )
-            os.replace(temporary_index, index_path)
-            os.replace(temporary_metadata, metadata_path)
-        finally:
-            temporary_index.unlink(missing_ok=True)
-            temporary_metadata.unlink(missing_ok=True)
-
-    return faiss, numpy, index
+            raise RuntimeError("FAISS worker returned an invalid result entry")
+        results.append((result["record_id"], float(result["score"])))
+    return results
 
 
 def search_similar_records(
@@ -280,28 +287,16 @@ def search_similar_records(
     ).all()
     record_ids = [record.id for _, record in indexed_records]
     vectors = [embedding.vector_json for embedding, _ in indexed_records]
-    persisted_index = _persisted_faiss_index(
+    search_results = _faiss_search(
         settings.EMBEDDING_MODEL,
         settings.EMBEDDING_DIMENSION,
         record_ids,
         vectors,
+        query_embedding.vector_json,
+        source_record_id,
+        top_k,
     )
-    if persisted_index is not None:
-        _, numpy, index = persisted_index
-        search_count = min(top_k + int(source_record_id in record_ids), index.ntotal)
-        if search_count:
-            query = numpy.asarray([query_embedding.vector_json], dtype="float32")
-            scores, indices = index.search(query, search_count)
-            search_results = [
-                (
-                    record_ids[int(index_value)],
-                    max(-1.0, min(1.0, float(score))),
-                )
-                for index_value, score in zip(indices[0], scores[0], strict=True)
-                if index_value >= 0
-            ]
-        else:
-            search_results = []
+    if search_results is not None:
         retrieval_method = "faiss_persisted_flat_inner_product"
     else:
         retrieval_method = "exact_cosine_fallback"

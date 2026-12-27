@@ -1,4 +1,5 @@
 import json
+import importlib.util
 from collections.abc import Iterator
 from datetime import date, timedelta
 from pathlib import Path
@@ -67,8 +68,11 @@ def engine(
 
 def _require_local_embedding_model() -> SentenceTransformerEmbedder:
     pytest.importorskip("sentence_transformers")
-    pytest.importorskip("numpy")
-    pytest.importorskip("faiss")
+    if (
+        importlib.util.find_spec("numpy") is None
+        or importlib.util.find_spec("faiss") is None
+    ):
+        pytest.skip("NumPy and FAISS CPU are required for local embedding integration")
     huggingface_hub = pytest.importorskip("huggingface_hub")
     cached_config = huggingface_hub.try_to_load_from_cache(
         "sentence-transformers/all-MiniLM-L6-v2",
@@ -86,10 +90,12 @@ def _require_local_embedding_model() -> SentenceTransformerEmbedder:
 
 def test_faiss_index_persists_loads_and_returns_cosine_neighbors(
     engine: Engine,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    faiss_module = pytest.importorskip("faiss")
-    pytest.importorskip("numpy")
+    if (
+        importlib.util.find_spec("faiss") is None
+        or importlib.util.find_spec("numpy") is None
+    ):
+        pytest.skip("FAISS CPU and NumPy are required for the index round-trip")
     settings = get_settings()
 
     with Session(engine) as session:
@@ -158,18 +164,10 @@ def test_faiss_index_persists_loads_and_returns_cosine_neighbors(
         index_files = list(settings.VECTOR_INDEX_DIRECTORY.glob("*.faiss"))
         metadata_files = list(settings.VECTOR_INDEX_DIRECTORY.glob("*.json"))
         assert len(index_files) == len(metadata_files) == 1
-
-        read_index = faiss_module.read_index
-        loaded_paths: list[str] = []
-
-        def count_index_load(path: str) -> object:
-            loaded_paths.append(path)
-            return read_index(path)
-
-        monkeypatch.setattr(faiss_module, "read_index", count_index_load)
+        inode_before_load = index_files[0].stat().st_ino
         second_search = search_similar_records(session, records[0].id, top_k=2)
-        assert loaded_paths == [str(index_files[0])]
         assert second_search.results[0].source_record_id == records[1].id
+        assert index_files[0].stat().st_ino == inode_before_load
 
 
 def test_real_local_embeddings_persist_faiss_and_complete_quality_workflow(
@@ -177,7 +175,6 @@ def test_real_local_embeddings_persist_faiss_and_complete_quality_workflow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     embedder = _require_local_embedding_model()
-    faiss_module = pytest.importorskip("faiss")
 
     csv_content = (
         "external_record_id,description,severity,customer_impact,business_impact\n"
@@ -233,18 +230,10 @@ def test_real_local_embeddings_persist_faiss_and_complete_quality_workflow(
         index_files = list(settings.VECTOR_INDEX_DIRECTORY.glob("*.faiss"))
         metadata_files = list(settings.VECTOR_INDEX_DIRECTORY.glob("*.json"))
         assert len(index_files) == len(metadata_files) == 1
-        read_index = faiss_module.read_index
-        loaded_paths: list[str] = []
-
-        def count_index_load(path: str) -> object:
-            loaded_paths.append(path)
-            return read_index(path)
-
-        monkeypatch.setattr(faiss_module, "read_index", count_index_load)
+        inode_before_load = index_files[0].stat().st_ino
         second_search = search_similar_records(session, record_ids[0], top_k=2)
-        assert loaded_paths == [str(index_files[0])]
         assert second_search.results[0].source_record_id == record_ids[1]
-        monkeypatch.setattr(faiss_module, "read_index", read_index)
+        assert index_files[0].stat().st_ino == inode_before_load
 
         clustering = cluster_embedded_records(session, epsilon=0.1, min_samples=2)
         assert clustering.clustered_records >= 2

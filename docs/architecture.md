@@ -44,7 +44,9 @@ SQLite is the source of truth.
 
 Embeddings and cluster assignments are persisted, while the model-specific FAISS index
 and its record-ID sidecar are rebuildable artifacts under the configured local index
-directory. Index metadata is checked against persisted record IDs before loading.
+directory. Index metadata is checked against persisted record IDs before loading. FAISS
+index operations run in a short-lived worker process so its bundled OpenMP runtime
+does not conflict with PyTorch's runtime in the API process.
 Similarity scores and cluster-density confidence are separate values; cluster
 confidence is not calibrated probability.
 
@@ -62,9 +64,9 @@ logs its duration without logging record content. The target is not considered m
 until an end-to-end benchmark uses the actual local embedding model and reports each
 stage separately.
 
-Sentence Transformers, its local model, and FAISS are optional runtime components
-that are not installed with the current backend environment. Their absence is reported
-explicitly; embeddings are never fabricated or replaced by an LLM.
+Sentence Transformers, its local model, and FAISS are local runtime components.
+Missing packages or model weights are reported explicitly; embeddings are never
+fabricated or replaced by an LLM.
 
 ## 6. Architecture Principles
 
