@@ -2,8 +2,6 @@ import {
   Alert,
   Button,
   Card,
-  Descriptions,
-  Drawer,
   Empty,
   Form,
   Input,
@@ -17,19 +15,16 @@ import {
 } from 'antd'
 import type { TableColumnsType } from 'antd'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { normalizeApiError } from '../../services/api/client'
 import type {
   RootCauseAnalysis,
   RootCauseRequest,
-  RootCauseReviewRequest,
   RootCauseStatus,
 } from './types'
 import {
   useAnalyzeRootCauseMutation,
-  useReviewRootCauseMutation,
   useRootCauseAnalysesQuery,
-  useRootCauseAnalysisQuery,
 } from './queries'
 
 const statuses: RootCauseStatus[] = [
@@ -41,30 +36,14 @@ const statuses: RootCauseStatus[] = [
   'failed',
 ]
 
-function EvidenceLinks({ ids }: { ids: number[] }) {
-  if (ids.length === 0) return <Typography.Text type="secondary">None</Typography.Text>
-  return (
-    <Space wrap>
-      {ids.map((id) => (
-        <Link key={id} to={`/records?record_id=${id}`}>
-          Record {id}
-        </Link>
-      ))}
-    </Space>
-  )
-}
-
 export function RootCausePage() {
   const [offset, setOffset] = useState(0)
   const [status, setStatus] = useState<RootCauseStatus>()
-  const [analysisId, setAnalysisId] = useState<number | null>(null)
   const [targetType, setTargetType] = useState<'record' | 'cluster'>('record')
   const [requestForm] = Form.useForm<RootCauseRequest>()
-  const [reviewForm] = Form.useForm<RootCauseReviewRequest>()
+  const navigate = useNavigate()
   const listQuery = useRootCauseAnalysesQuery(status, offset, 50)
-  const detailQuery = useRootCauseAnalysisQuery(analysisId)
   const analyzeMutation = useAnalyzeRootCauseMutation()
-  const reviewMutation = useReviewRootCauseMutation()
 
   const columns: TableColumnsType<RootCauseAnalysis> = [
     { title: 'ID', dataIndex: 'id', key: 'id' },
@@ -104,7 +83,7 @@ export function RootCausePage() {
       title: 'Details',
       key: 'details',
       render: (_value: unknown, item) => (
-        <Button onClick={() => setAnalysisId(item.id)}>Review details</Button>
+        <Link to={`/root-cause/analyses/${item.id}`}>Open analysis</Link>
       ),
     },
   ]
@@ -119,30 +98,8 @@ export function RootCausePage() {
     analyzeMutation.mutate(request, {
       onSuccess: (analysis) => {
         requestForm.resetFields()
-        setAnalysisId(analysis.id)
+        navigate(`/root-cause/analyses/${analysis.id}`)
       },
-    })
-  }
-
-  const submitReview = (decision: RootCauseReviewRequest['decision']) => {
-    if (analysisId === null) return
-    void reviewForm.validateFields().then((values) => {
-      reviewMutation.mutate(
-        {
-          id: analysisId,
-          payload: {
-            decision,
-            reviewer: values.reviewer.trim(),
-            ...(values.note?.trim() ? { note: values.note.trim() } : {}),
-          },
-        },
-        {
-          onSuccess: (analysis) => {
-            setAnalysisId(analysis.id)
-            reviewForm.resetFields()
-          },
-        },
-      )
     })
   }
 
@@ -281,107 +238,6 @@ export function RootCausePage() {
         )}
       </Space>
 
-      <Drawer
-        onClose={() => setAnalysisId(null)}
-        open={analysisId !== null}
-        title={`Analysis ${analysisId ?? ''}`}
-        size="min(94vw, 840px)"
-      >
-        {detailQuery.isPending && <Skeleton active paragraph={{ rows: 10 }} />}
-        {detailQuery.isError && (
-          <Alert
-            description={normalizeApiError(detailQuery.error).message}
-            title="Unable to load analysis"
-            showIcon
-            type="error"
-          />
-        )}
-        {detailQuery.data && (
-          <Space orientation="vertical" size="large" style={{ display: 'flex' }}>
-            <Descriptions bordered column={1} size="small">
-              <Descriptions.Item label="Problem statement">
-                {detailQuery.data.problem_statement}
-              </Descriptions.Item>
-              <Descriptions.Item label="Status">
-                {detailQuery.data.status}
-              </Descriptions.Item>
-              <Descriptions.Item label="Review status">
-                {detailQuery.data.review_status}
-              </Descriptions.Item>
-              <Descriptions.Item label="Evidence record IDs">
-                <EvidenceLinks ids={detailQuery.data.evidence_record_ids} />
-              </Descriptions.Item>
-              <Descriptions.Item label="Model / prompt">
-                {detailQuery.data.model_name} / {detailQuery.data.prompt_version}
-              </Descriptions.Item>
-            </Descriptions>
-            <Typography.Title level={4}>Evidence-backed 5-Why steps</Typography.Title>
-            {detailQuery.data.steps.length === 0 ? (
-              <Empty description="No 5-Why steps were produced." />
-            ) : (
-              detailQuery.data.steps.map((step, index) => (
-                <Card
-                  key={`${step.path_number}-${step.why_number}-${index}`}
-                  size="small"
-                  title={`Path ${step.path_number} · Why ${step.why_number}`}
-                >
-                  <Space orientation="vertical" style={{ display: 'flex' }}>
-                    <Typography.Text strong>{step.question}</Typography.Text>
-                    <Typography.Paragraph>{step.answer}</Typography.Paragraph>
-                    <Tag color={step.conclusion_type === 'fact' ? 'green' : 'gold'}>
-                      {step.conclusion_type}
-                    </Tag>
-                    <Typography.Text type="secondary">Supporting records</Typography.Text>
-                    <EvidenceLinks ids={step.evidence_record_ids} />
-                  </Space>
-                </Card>
-              ))
-            )}
-            {detailQuery.data.review_status === 'pending' &&
-              detailQuery.data.status === 'pending_review' && (
-                <Card title="Human review">
-                  <Form form={reviewForm} layout="vertical">
-                    <Form.Item
-                      label="Reviewer"
-                      name="reviewer"
-                      rules={[{ required: true, whitespace: true }]}
-                    >
-                      <Input maxLength={255} />
-                    </Form.Item>
-                    <Form.Item label="Review note" name="note">
-                      <Input.TextArea rows={2} />
-                    </Form.Item>
-                    <Space>
-                      <Button
-                        loading={reviewMutation.isPending}
-                        onClick={() => submitReview('approved')}
-                        type="primary"
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        danger
-                        loading={reviewMutation.isPending}
-                        onClick={() => submitReview('rejected')}
-                      >
-                        Reject
-                      </Button>
-                    </Space>
-                    {reviewMutation.isError && (
-                      <Alert
-                        description={normalizeApiError(reviewMutation.error).message}
-                        title="Review could not be submitted"
-                        showIcon
-                        style={{ marginTop: 16 }}
-                        type="error"
-                      />
-                    )}
-                  </Form>
-                </Card>
-              )}
-          </Space>
-        )}
-      </Drawer>
     </main>
   )
 }

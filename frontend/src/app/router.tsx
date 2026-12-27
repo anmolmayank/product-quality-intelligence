@@ -34,6 +34,11 @@ const RootCausePage = lazy(() =>
     ({ RootCausePage: page }) => ({ default: page }),
   ),
 )
+const RootCauseDetailPage = lazy(() =>
+  import('../features/root-cause/RootCauseDetailPage').then(
+    ({ RootCauseDetailPage: page }) => ({ default: page }),
+  ),
+)
 const CapaPage = lazy(() =>
   import('../features/capa/CapaPage').then(
     ({ CapaPage: page }) => ({ default: page }),
@@ -90,6 +95,14 @@ export function AppRouter() {
             element={
               <Suspense fallback={<PageLoading />}>
                 <RootCausePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="root-cause/analyses/:analysisId"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <RootCauseDetailPage />
               </Suspense>
             }
           />
