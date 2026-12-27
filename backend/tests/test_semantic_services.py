@@ -26,11 +26,17 @@ from app.services.semantic.embeddings import (
 
 
 @pytest.fixture
-def engine(tmp_path: Path) -> Iterator[Engine]:
+def engine(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[Engine]:
+    monkeypatch.setenv("VECTOR_INDEX_DIRECTORY", str(tmp_path / "indexes"))
+    get_settings.cache_clear()
     database_engine = create_db_engine(f"sqlite:///{tmp_path / 'semantic.db'}")
     Base.metadata.create_all(database_engine)
     yield database_engine
     database_engine.dispose()
+    get_settings.cache_clear()
 
 
 def _record(
@@ -169,8 +175,9 @@ def test_similarity_search_uses_persisted_vectors_and_separates_scores(
 
         assert results.results[0].source_record_id == similar_record.id
         assert results.results[0].similarity_score > 0.98
+        assert results.elapsed_ms >= 0
         assert results.retrieval_method in {
-            "faiss_flat_inner_product",
+            "faiss_persisted_flat_inner_product",
             "exact_cosine_fallback",
         }
 

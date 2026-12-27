@@ -1,10 +1,15 @@
 """Lazy local sentence embedding and vector retrieval services."""
 
+import hashlib
 import importlib
+import json
 import math
+import os
 import time
 from functools import lru_cache
+from pathlib import Path
 from typing import Protocol, cast
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -182,27 +187,68 @@ def cosine_similarity(left: list[float], right: list[float]) -> float:
     return max(-1.0, min(1.0, numerator / (left_norm * right_norm)))
 
 
-def _faiss_search(
-    query_vector: list[float],
-    candidate_vectors: list[list[float]],
-    top_k: int,
-) -> list[tuple[int, float]] | None:
+def _persisted_faiss_index(
+    model_name: str,
+    dimension: int,
+    record_ids: list[int],
+    vectors: list[list[float]],
+) -> tuple[object, object, object] | None:
     try:
         faiss = importlib.import_module("faiss")
         numpy = importlib.import_module("numpy")
     except ImportError:
         return None
 
-    matrix = numpy.asarray(candidate_vectors, dtype="float32")
-    query = numpy.asarray([query_vector], dtype="float32")
-    index = faiss.IndexFlatIP(matrix.shape[1])
-    index.add(matrix)
-    scores, indices = index.search(query, min(top_k, len(candidate_vectors)))
-    return [
-        (int(index_value), float(score))
-        for index_value, score in zip(indices[0], scores[0], strict=True)
-        if index_value >= 0
-    ]
+    settings = get_settings()
+    directory = settings.VECTOR_INDEX_DIRECTORY.resolve()
+    model_key = hashlib.sha256(model_name.encode("utf-8")).hexdigest()[:16]
+    index_path = directory / f"pqi-{model_key}.faiss"
+    metadata_path = directory / f"pqi-{model_key}.json"
+    index: object | None = None
+
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        if (
+            isinstance(metadata, dict)
+            and metadata.get("model_name") == model_name
+            and metadata.get("dimension") == dimension
+            and metadata.get("record_ids") == record_ids
+        ):
+            loaded_index = faiss.read_index(str(index_path))
+            if loaded_index.d == dimension and loaded_index.ntotal == len(record_ids):
+                index = loaded_index
+    except (OSError, json.JSONDecodeError, RuntimeError, TypeError):
+        pass
+
+    if index is None:
+        directory.mkdir(parents=True, exist_ok=True)
+        index = faiss.IndexFlatIP(dimension)
+        if vectors:
+            matrix = numpy.asarray(vectors, dtype="float32")
+            index.add(matrix)
+
+        temporary_index = directory / f".{index_path.name}.{uuid4().hex}.tmp"
+        temporary_metadata = directory / f".{metadata_path.name}.{uuid4().hex}.tmp"
+        try:
+            faiss.write_index(index, str(temporary_index))
+            temporary_metadata.write_text(
+                json.dumps(
+                    {
+                        "model_name": model_name,
+                        "dimension": dimension,
+                        "record_ids": record_ids,
+                    },
+                    separators=(",", ":"),
+                ),
+                encoding="utf-8",
+            )
+            os.replace(temporary_index, index_path)
+            os.replace(temporary_metadata, metadata_path)
+        finally:
+            temporary_index.unlink(missing_ok=True)
+            temporary_metadata.unlink(missing_ok=True)
+
+    return faiss, numpy, index
 
 
 def search_similar_records(
@@ -210,6 +256,7 @@ def search_similar_records(
     source_record_id: int,
     top_k: int = 10,
 ) -> SimilaritySearchResponse:
+    started_at = time.perf_counter()
     if not 1 <= top_k <= 100:
         raise ValueError("top_k must be between 1 and 100")
     settings = get_settings()
@@ -222,44 +269,70 @@ def search_similar_records(
     if query_embedding is None:
         raise LookupError("No embedding exists for the requested source record")
 
-    candidates = session.execute(
+    indexed_records = session.execute(
         select(RecordEmbedding, SourceRecord)
         .join(SourceRecord, SourceRecord.id == RecordEmbedding.source_record_id)
         .where(
             RecordEmbedding.model_name == settings.EMBEDDING_MODEL,
-            SourceRecord.id != source_record_id,
             SourceRecord.is_duplicate.is_(False),
         )
+        .order_by(SourceRecord.id)
     ).all()
-    vectors = [embedding.vector_json for embedding, _ in candidates]
-    search_results = _faiss_search(query_embedding.vector_json, vectors, top_k)
-    retrieval_method = "faiss_flat_inner_product"
-    if search_results is None:
+    record_ids = [record.id for _, record in indexed_records]
+    vectors = [embedding.vector_json for embedding, _ in indexed_records]
+    persisted_index = _persisted_faiss_index(
+        settings.EMBEDDING_MODEL,
+        settings.EMBEDDING_DIMENSION,
+        record_ids,
+        vectors,
+    )
+    if persisted_index is not None:
+        _, numpy, index = persisted_index
+        search_count = min(top_k + int(source_record_id in record_ids), index.ntotal)
+        if search_count:
+            query = numpy.asarray([query_embedding.vector_json], dtype="float32")
+            scores, indices = index.search(query, search_count)
+            search_results = [
+                (
+                    record_ids[int(index_value)],
+                    max(-1.0, min(1.0, float(score))),
+                )
+                for index_value, score in zip(indices[0], scores[0], strict=True)
+                if index_value >= 0
+            ]
+        else:
+            search_results = []
+        retrieval_method = "faiss_persisted_flat_inner_product"
+    else:
         retrieval_method = "exact_cosine_fallback"
         search_results = sorted(
             (
-                (index, cosine_similarity(query_embedding.vector_json, vector))
-                for index, vector in enumerate(vectors)
+                (record_id, cosine_similarity(query_embedding.vector_json, vector))
+                for record_id, vector in zip(record_ids, vectors, strict=True)
+                if record_id != source_record_id
             ),
             key=lambda result: result[1],
             reverse=True,
         )[:top_k]
 
+    records_by_id = {record.id: record for _, record in indexed_records}
     output = [
         SimilarRecord(
-            source_record_id=candidates[index][1].id,
-            external_record_id=candidates[index][1].external_record_id,
-            record_type=candidates[index][1].record_type,
-            description=candidates[index][1].original_description,
+            source_record_id=record_id,
+            external_record_id=records_by_id[record_id].external_record_id,
+            record_type=records_by_id[record_id].record_type,
+            description=records_by_id[record_id].original_description,
             similarity_score=score,
         )
-        for index, score in search_results
-        if score >= settings.SIMILARITY_THRESHOLD
+        for record_id, score in search_results
+        if record_id != source_record_id
+        and score >= settings.SIMILARITY_THRESHOLD
     ]
     return SimilaritySearchResponse(
         query_record_id=source_record_id,
         model_name=settings.EMBEDDING_MODEL,
         retrieval_method=retrieval_method,
+        elapsed_ms=(time.perf_counter() - started_at) * 1000,
         results=output,
     )
 

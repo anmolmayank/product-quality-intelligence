@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_FILES: int = 5
     MAX_UPLOAD_FILE_BYTES: int = 20 * 1024 * 1024
     MAX_UPLOAD_BATCH_BYTES: int = 50 * 1024 * 1024
+    VECTOR_INDEX_DIRECTORY: Path = PROJECT_ROOT / "data" / "indexes"
     OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
     OLLAMA_MODEL: str = "qwen3:1.7b"
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"

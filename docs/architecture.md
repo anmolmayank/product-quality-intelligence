@@ -42,9 +42,11 @@ The backend handles ingestion, persistence, semantic analysis, clustering, prior
 
 SQLite is the source of truth.
 
-Embeddings and cluster assignments are persisted, while indexes are derived artifacts
-and must be rebuildable from persisted data. Similarity scores and cluster-density
-confidence are separate values; cluster confidence is not calibrated probability.
+Embeddings and cluster assignments are persisted, while the model-specific FAISS index
+and its record-ID sidecar are rebuildable artifacts under the configured local index
+directory. Index metadata is checked against persisted record IDs before loading.
+Similarity scores and cluster-density confidence are separate values; cluster
+confidence is not calibrated probability.
 
 Original defect descriptions and source identifiers must remain available throughout processing.
 

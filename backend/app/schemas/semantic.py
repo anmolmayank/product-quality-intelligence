@@ -31,6 +31,7 @@ class SimilaritySearchResponse(BaseModel):
     query_record_id: int
     model_name: str
     retrieval_method: str
+    elapsed_ms: float = Field(ge=0)
     results: list[SimilarRecord]
 
 
