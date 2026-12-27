@@ -51,10 +51,16 @@ class IndividualFileResult(BaseModel):
 
     @model_validator(mode="after")
     def validate_record_counts(self) -> "IndividualFileResult":
-        if self.valid_records + self.rejected_records > self.total_records:
+        accounted_records = self.valid_records + self.rejected_records
+        if accounted_records > self.total_records:
             raise ValueError(
                 "valid_records and rejected_records cannot exceed total_records"
             )
+        if self.status in {"validated", "completed", "validation_failed"}:
+            if accounted_records != self.total_records:
+                raise ValueError(
+                    "terminal file statuses require all records to be accounted for"
+                )
         return self
 
 
@@ -90,8 +96,26 @@ class BatchUploadResponse(BaseModel):
     def validate_file_counts(self) -> "BatchUploadResponse":
         if len(self.files) != self.total_files:
             raise ValueError("total_files must match the number of files")
-        if self.successful_files + self.failed_files > self.total_files:
+        if (
+            self.successful_files > self.total_files
+            or self.failed_files > self.total_files
+        ):
             raise ValueError(
                 "successful_files and failed_files cannot exceed total_files"
+            )
+
+        expected_successful_files = sum(
+            file.status in {"validated", "completed"} for file in self.files
+        )
+        expected_failed_files = sum(
+            file.status in {"validation_failed", "failed"} for file in self.files
+        )
+        if self.successful_files != expected_successful_files:
+            raise ValueError(
+                "successful_files must match the validated and completed files"
+            )
+        if self.failed_files != expected_failed_files:
+            raise ValueError(
+                "failed_files must match the validation_failed and failed files"
             )
         return self
