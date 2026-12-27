@@ -13,6 +13,7 @@ from app.db.base import Base
 from app.db.session import create_db_engine, get_db
 from app.main import app
 from app.models import (
+    CapaAction,
     FiveWhyStep,
     RootCauseAnalysis,
     SourceFile,
@@ -281,9 +282,93 @@ def test_quality_apis_preserve_evidence_and_gate_actions(
     assert action_detail.status_code == 200
     assert action_detail.json() == verified.json()
     assert client.get("/api/v1/capa/actions/999").status_code == 404
+    capa_page = client.get("/api/v1/capa", params={"offset": 0, "limit": 10})
+    assert capa_page.status_code == 200
+    assert capa_page.json()["total"] == 1
+    assert capa_page.json()["offset"] == 0
+    assert capa_page.json()["limit"] == 10
+    assert [item["id"] for item in capa_page.json()["items"]] == [action_id]
+    assert capa_page.json()["items"][0]["status"] == "verified"
     assert client.get("/api/v1/analytics/capa").json()["status_counts"] == {
         "verified": 1
     }
+
+
+def test_capa_action_listing_paginates_and_filters(
+    client: TestClient,
+    database_engine: Engine,
+) -> None:
+    with Session(database_engine) as session:
+        analysis = RootCauseAnalysis(
+            source_record_id=1,
+            problem_statement="Test CAPA listing",
+            status="approved",
+            review_status="approved",
+            evidence_record_ids=[1, 2],
+            analysis_data={"evidence_sufficient": True},
+            model_name="test-model",
+            prompt_version="test-prompt",
+        )
+        session.add(analysis)
+        session.flush()
+        actions = [
+            CapaAction(
+                analysis_id=analysis.id,
+                action_type="corrective",
+                title=f"Action {index}",
+                description="Test action",
+                owner="Quality team",
+                priority="medium",
+                due_date=date(2026, 1, index),
+                success_criteria="Test criterion",
+                status=action_status,
+            )
+            for index, action_status in enumerate(
+                ("planned", "open", "implemented"),
+                start=1,
+            )
+        ]
+        session.add_all(actions)
+        session.commit()
+        action_ids = [action.id for action in actions]
+
+    first_page = client.get(
+        "/api/v1/capa",
+        params={"offset": 0, "limit": 2},
+    )
+    assert first_page.status_code == 200
+    assert first_page.json()["total"] == 3
+    assert first_page.json()["offset"] == 0
+    assert first_page.json()["limit"] == 2
+    assert [item["id"] for item in first_page.json()["items"]] == action_ids[:2]
+
+    second_page = client.get(
+        "/api/v1/capa",
+        params={"offset": 2, "limit": 2},
+    )
+    assert second_page.status_code == 200
+    assert second_page.json()["total"] == 3
+    assert second_page.json()["offset"] == 2
+    assert second_page.json()["limit"] == 2
+    assert [item["id"] for item in second_page.json()["items"]] == action_ids[2:]
+
+    status_page = client.get(
+        "/api/v1/capa",
+        params={"status": "open", "offset": 0, "limit": 10},
+    )
+    assert status_page.status_code == 200
+    assert status_page.json()["total"] == 1
+    assert [item["status"] for item in status_page.json()["items"]] == ["open"]
+
+    empty_page = client.get(
+        "/api/v1/capa",
+        params={"status": "cancelled"},
+    )
+    assert empty_page.status_code == 200
+    assert empty_page.json()["total"] == 0
+    assert empty_page.json()["items"] == []
+
+    assert client.get("/api/v1/capa", params={"limit": 201}).status_code == 422
 
 
 def test_root_cause_analysis_listing_filters_and_paginates(

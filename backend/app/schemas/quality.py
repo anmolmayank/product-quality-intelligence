@@ -170,6 +170,13 @@ class CapaActionResponse(BaseModel):
     updated_at: datetime
 
 
+class CapaActionPage(BaseModel):
+    total: int
+    offset: int
+    limit: int
+    items: list[CapaActionResponse]
+
+
 class CapaActionHistoryResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

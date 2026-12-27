@@ -8,6 +8,7 @@ from app.models import CapaAction
 from app.schemas.quality import (
     CapaActionCreate,
     CapaActionDetailResponse,
+    CapaActionPage,
     CapaActionResponse,
     CapaActionUpdate,
 )
@@ -87,7 +88,7 @@ def read_action(
     return CapaActionDetailResponse.model_validate(action)
 
 
-@router.get("", response_model=list[CapaActionResponse])
+@router.get("", response_model=CapaActionPage)
 def read_actions(
     action_status: str | None = Query(
         default=None,
@@ -97,14 +98,16 @@ def read_actions(
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     session: Session = Depends(get_db),
-) -> list[CapaActionResponse]:
-    _, actions = list_capa_actions(
+) -> CapaActionPage:
+    total, actions = list_capa_actions(
         session,
         action_status=action_status,
         offset=offset,
         limit=limit,
     )
-    return [
-        CapaActionResponse.model_validate(action)
-        for action in actions
-    ]
+    return CapaActionPage(
+        total=total,
+        offset=offset,
+        limit=limit,
+        items=[CapaActionResponse.model_validate(action) for action in actions],
+    )

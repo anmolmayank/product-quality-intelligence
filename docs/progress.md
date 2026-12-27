@@ -18,9 +18,11 @@ and `backend/requirements-dev.txt`.
   retry workflows.
 - [x] CAPA action detail, paginated/filterable root-cause analysis listing, and risk
   assessment detail endpoints.
+- [x] CAPA action listing returns pagination metadata with the existing status
+  filtering and ordering.
 - [x] Source-record listing filters by validated SHA-256 content fingerprint while
   preserving pagination and duplicate controls.
-- [x] Complete thread-limited backend suite: 58 passed in one pytest process.
+- [x] Complete thread-limited backend suite: 59 passed in one pytest process.
 
 ## Native Runtime Note
 
