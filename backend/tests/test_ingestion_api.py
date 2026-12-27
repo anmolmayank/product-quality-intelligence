@@ -42,6 +42,7 @@ def client(database_engine: Engine) -> Iterator[TestClient]:
 
 def test_upload_batch_preserves_valid_file_when_another_file_fails(
     client: TestClient,
+    database_engine: Engine,
     tmp_path: Path,
 ) -> None:
     valid_csv = b"external_record_id,description\nD-1,  Seal leaks  \n"
@@ -65,6 +66,8 @@ def test_upload_batch_preserves_valid_file_when_another_file_fails(
         "completed",
         "validation_failed",
     ]
+    source_file_ids = [file["source_file_id"] for file in body["files"]]
+    assert all(source_file_id > 0 for source_file_id in source_file_ids)
 
     batch_reference = body["batch_reference"]
     status_response = client.get(
@@ -72,16 +75,21 @@ def test_upload_batch_preserves_valid_file_when_another_file_fails(
     )
     assert status_response.status_code == 200
     assert status_response.json() == body
+    assert [
+        file["source_file_id"] for file in status_response.json()["files"]
+    ] == source_file_ids
 
-    database_path = tmp_path / "ingestion.db"
-    engine = create_db_engine(f"sqlite:///{database_path}")
-    with Session(engine) as session:
+    with Session(database_engine) as session:
         batch = session.scalar(
             select(UploadBatch).where(
                 UploadBatch.batch_reference == batch_reference
             )
         )
         assert batch is not None
+        for file_result in body["files"]:
+            source_file = session.get(SourceFile, file_result["source_file_id"])
+            assert source_file is not None
+            assert source_file.original_filename == file_result["original_filename"]
         record = session.scalar(select(SourceRecord))
         assert record is not None
         assert record.original_description == "  Seal leaks  "
@@ -92,7 +100,6 @@ def test_upload_batch_preserves_valid_file_when_another_file_fails(
         stored_files = list((tmp_path / "uploads").iterdir())
         assert len(stored_files) == 2
         assert valid_csv in [path.read_bytes() for path in stored_files]
-    engine.dispose()
 
 
 def test_duplicate_ids_are_linked_but_same_text_with_other_ids_is_independent(
@@ -151,15 +158,17 @@ def test_rejected_row_values_and_reason_are_retained(
     assert result["rejected_rows"] == [
         {"row_number": 3, "reason": "Missing required values: description"}
     ]
+    file_id = result["source_file_id"]
     with Session(database_engine) as session:
-        source_file = session.scalar(select(SourceFile))
+        source_file = session.get(SourceFile, file_id)
         assert source_file is not None
-        file_id = source_file.id
 
     retry_response = client.post(
         f"/api/v1/ingestion/files/{file_id}/retry"
     )
     assert retry_response.status_code == 200
+    retry_file = retry_response.json()["files"][0]
+    assert retry_file["source_file_id"] == file_id
     with Session(database_engine) as session:
         jobs = session.scalars(
             select(IngestionJob)

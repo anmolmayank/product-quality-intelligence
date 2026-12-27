@@ -164,3 +164,10 @@ def list_risk_assessments(
         .limit(limit)
     ).all()
     return count, rows
+
+
+def get_risk_assessment(
+    session: Session,
+    assessment_id: int,
+) -> RiskAssessment | None:
+    return session.get(RiskAssessment, assessment_id)

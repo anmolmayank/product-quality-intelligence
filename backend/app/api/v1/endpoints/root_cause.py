@@ -1,10 +1,11 @@
 """Evidence-based root-cause analysis and review endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.schemas.quality import (
+    RootCauseAnalysisPage,
     RootCauseAnalysisResponse,
     RootCauseRequest,
     RootCauseReviewRequest,
@@ -13,10 +14,36 @@ from app.services.root_cause import (
     RootCauseServiceError,
     analyze_root_cause,
     get_root_cause_analysis,
+    list_root_cause_analyses,
     review_root_cause_analysis,
 )
 
 router = APIRouter(prefix="/root-cause", tags=["root-cause"])
+
+
+@router.get("/analyses", response_model=RootCauseAnalysisPage)
+def read_analyses(
+    analysis_status: str | None = Query(
+        default=None,
+        alias="status",
+        pattern="^(running|insufficient_evidence|pending_review|approved|rejected|failed)$",
+    ),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    session: Session = Depends(get_db),
+) -> RootCauseAnalysisPage:
+    total, items = list_root_cause_analyses(
+        session,
+        analysis_status=analysis_status,
+        offset=offset,
+        limit=limit,
+    )
+    return RootCauseAnalysisPage(
+        total=total,
+        offset=offset,
+        limit=limit,
+        items=items,
+    )
 
 
 @router.post(

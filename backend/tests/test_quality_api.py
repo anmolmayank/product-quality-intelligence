@@ -12,7 +12,13 @@ import app.models
 from app.db.base import Base
 from app.db.session import create_db_engine, get_db
 from app.main import app
-from app.models import SourceFile, SourceRecord, UploadBatch
+from app.models import (
+    FiveWhyStep,
+    RootCauseAnalysis,
+    SourceFile,
+    SourceRecord,
+    UploadBatch,
+)
 from app.schemas.quality import GeneratedRootCause
 
 
@@ -136,6 +142,44 @@ def test_quality_apis_preserve_evidence_and_gate_actions(
     search = client.get("/api/v1/records", params={"search": "seal"})
     assert search.status_code == 200
     assert search.json()["total"] == 2
+    fingerprint = "a" * 64
+    filtered_records = client.get(
+        "/api/v1/records",
+        params={
+            "content_fingerprint": fingerprint,
+            "offset": 1,
+            "limit": 1,
+        },
+    )
+    assert filtered_records.status_code == 200
+    assert filtered_records.json()["total"] == 2
+    assert len(filtered_records.json()["items"]) == 1
+    assert filtered_records.json()["items"][0]["content_fingerprint"] == fingerprint
+    with_duplicates = client.get(
+        "/api/v1/records",
+        params={
+            "content_fingerprint": fingerprint,
+            "include_duplicates": True,
+        },
+    )
+    assert with_duplicates.status_code == 200
+    assert with_duplicates.json()["total"] == 3
+    assert sum(item["is_duplicate"] for item in with_duplicates.json()["items"]) == 1
+    combined_filter = client.get(
+        "/api/v1/records",
+        params={
+            "source_type": "defect_report",
+            "search": "seal",
+            "content_fingerprint": fingerprint,
+            "include_duplicates": True,
+        },
+    )
+    assert combined_filter.status_code == 200
+    assert combined_filter.json()["total"] == 3
+    assert client.get(
+        "/api/v1/records",
+        params={"content_fingerprint": "z" * 64},
+    ).status_code == 422
     assert client.get("/api/v1/records/999").status_code == 404
 
     assessment = client.post("/api/v1/risks/records/1/assess")
@@ -145,6 +189,11 @@ def test_quality_apis_preserve_evidence_and_gate_actions(
     assert assessment.json()["safety_escalation"] is True
     assert assessment.json()["risk_score"] == 100
     assert client.get("/api/v1/risks?category=critical").json()["total"] == 1
+    assessment_id = assessment.json()["id"]
+    assessment_detail = client.get(f"/api/v1/risks/{assessment_id}")
+    assert assessment_detail.status_code == 200
+    assert assessment_detail.json() == assessment.json()
+    assert client.get("/api/v1/risks/999").status_code == 404
     assert client.post("/api/v1/risks/records/999/assess").status_code == 404
 
     summary = client.get("/api/v1/analytics/summary")
@@ -228,9 +277,114 @@ def test_quality_apis_preserve_evidence_and_gate_actions(
     assert verified.status_code == 200
     assert verified.json()["status"] == "verified"
     assert len(verified.json()["history"]) == 5
+    action_detail = client.get(f"/api/v1/capa/actions/{action_id}")
+    assert action_detail.status_code == 200
+    assert action_detail.json() == verified.json()
+    assert client.get("/api/v1/capa/actions/999").status_code == 404
     assert client.get("/api/v1/analytics/capa").json()["status_counts"] == {
         "verified": 1
     }
+
+
+def test_root_cause_analysis_listing_filters_and_paginates(
+    client: TestClient,
+    database_engine: Engine,
+) -> None:
+    empty_response = client.get("/api/v1/root-cause/analyses")
+    assert empty_response.status_code == 200
+    assert empty_response.json()["total"] == 0
+    assert empty_response.json()["items"] == []
+
+    statuses = [
+        "running",
+        "insufficient_evidence",
+        "pending_review",
+        "approved",
+        "rejected",
+        "failed",
+    ]
+    with Session(database_engine) as session:
+        analyses = [
+            RootCauseAnalysis(
+                source_record_id=1,
+                problem_statement=f"Status {analysis_status}",
+                status=analysis_status,
+                review_status=(
+                    analysis_status
+                    if analysis_status in {"approved", "rejected"}
+                    else "pending"
+                ),
+                evidence_record_ids=[1, 2],
+                analysis_data={"example": True},
+                model_name="test-model",
+                prompt_version="test-prompt",
+            )
+            for analysis_status in statuses
+        ]
+        session.add_all(analyses)
+        session.flush()
+        session.add(
+            FiveWhyStep(
+                analysis_id=analyses[2].id,
+                path_number=1,
+                why_number=1,
+                question="Why did the seal leak?",
+                answer="The seal was not seated evenly.",
+                conclusion_type="inference",
+                evidence_record_ids=[1, 2],
+            )
+        )
+        session.commit()
+
+    for analysis_status in statuses:
+        response = client.get(
+            "/api/v1/root-cause/analyses",
+            params={"status": analysis_status},
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == 1
+        assert body["offset"] == 0
+        assert body["limit"] == 50
+        assert len(body["items"]) == 1
+        assert body["items"][0]["status"] == analysis_status
+
+    pending = client.get(
+        "/api/v1/root-cause/analyses",
+        params={"status": "pending_review"},
+    ).json()["items"][0]
+    assert pending["steps"] == [
+        {
+            "path_number": 1,
+            "why_number": 1,
+            "question": "Why did the seal leak?",
+            "answer": "The seal was not seated evenly.",
+            "conclusion_type": "inference",
+            "evidence_record_ids": [1, 2],
+        }
+    ]
+
+    page = client.get(
+        "/api/v1/root-cause/analyses",
+        params={"offset": 1, "limit": 2},
+    )
+    assert page.status_code == 200
+    assert page.json()["total"] == 6
+    assert page.json()["offset"] == 1
+    assert page.json()["limit"] == 2
+    assert len(page.json()["items"]) == 2
+
+    empty_page = client.get(
+        "/api/v1/root-cause/analyses",
+        params={"status": "running", "offset": 1, "limit": 5},
+    )
+    assert empty_page.status_code == 200
+    assert empty_page.json()["total"] == 1
+    assert empty_page.json()["items"] == []
+    assert client.get(
+        "/api/v1/root-cause/analyses",
+        params={"limit": 201},
+    ).status_code == 422
 
 
 def test_root_cause_rejects_uncited_evidence_and_persists_failed_attempt(

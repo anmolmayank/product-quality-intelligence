@@ -4,7 +4,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-
 SourceType = Literal["defect_report", "warranty_claim", "support_ticket"]
 FileStatus = Literal[
     "uploaded",
@@ -34,6 +33,7 @@ class RowRejection(BaseModel):
 class IndividualFileResult(BaseModel):
     """Validation and processing outcome for one uploaded CSV file."""
 
+    source_file_id: int = Field(ge=1, description="Persistent source-file identifier.")
     original_filename: str = Field(min_length=1, description="Uploaded filename.")
     source_type: SourceType = Field(description="Quality-record source category.")
     status: FileStatus = Field(description="Current file processing status.")

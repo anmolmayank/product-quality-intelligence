@@ -13,6 +13,7 @@ from app.schemas.quality import (
 )
 from app.services.capa import (
     create_capa_action,
+    get_capa_action,
     list_capa_actions,
     update_capa_action,
 )
@@ -61,6 +62,23 @@ def update_action(
             status_code=status.HTTP_409_CONFLICT,
             detail=str(error),
         ) from error
+    if action is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="CAPA action not found",
+        )
+    return CapaActionDetailResponse.model_validate(action)
+
+
+@router.get(
+    "/actions/{action_id}",
+    response_model=CapaActionDetailResponse,
+)
+def read_action(
+    action_id: int,
+    session: Session = Depends(get_db),
+) -> CapaActionDetailResponse:
+    action = get_capa_action(session, action_id)
     if action is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

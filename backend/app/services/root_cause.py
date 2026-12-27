@@ -9,7 +9,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -285,6 +285,34 @@ def get_root_cause_analysis(
         .where(RootCauseAnalysis.id == analysis_id)
     )
     return _analysis_response(analysis) if analysis is not None else None
+
+
+def list_root_cause_analyses(
+    session: Session,
+    *,
+    analysis_status: str | None,
+    offset: int,
+    limit: int,
+) -> tuple[int, list[RootCauseAnalysisResponse]]:
+    query = select(RootCauseAnalysis).options(
+        selectinload(RootCauseAnalysis.steps)
+    )
+    count_query = select(func.count(RootCauseAnalysis.id))
+    if analysis_status is not None:
+        condition = RootCauseAnalysis.status == analysis_status
+        query = query.where(condition)
+        count_query = count_query.where(condition)
+
+    total = session.scalar(count_query) or 0
+    analyses = session.scalars(
+        query.order_by(
+            RootCauseAnalysis.generated_at.desc(),
+            RootCauseAnalysis.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return total, [_analysis_response(analysis) for analysis in analyses]
 
 
 def review_root_cause_analysis(

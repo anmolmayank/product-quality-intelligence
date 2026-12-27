@@ -5,7 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.schemas.quality import RiskAssessmentList, RiskAssessmentResponse
-from app.services.risk import assess_risk, list_risk_assessments
+from app.services.risk import (
+    assess_risk,
+    get_risk_assessment,
+    list_risk_assessments,
+)
 
 router = APIRouter(prefix="/risks", tags=["risks"])
 
@@ -73,3 +77,17 @@ def read_risk_assessments(
         limit=limit,
     )
     return RiskAssessmentList(total=total, items=assessments)
+
+
+@router.get("/{assessment_id}", response_model=RiskAssessmentResponse)
+def read_risk_assessment(
+    assessment_id: int,
+    session: Session = Depends(get_db),
+) -> RiskAssessmentResponse:
+    assessment = get_risk_assessment(session, assessment_id)
+    if assessment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Risk assessment not found",
+        )
+    return RiskAssessmentResponse.model_validate(assessment)

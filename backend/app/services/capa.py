@@ -25,6 +25,10 @@ def _action_for_response(session: Session, action_id: int) -> CapaAction | None:
     )
 
 
+def get_capa_action(session: Session, action_id: int) -> CapaAction | None:
+    return _action_for_response(session, action_id)
+
+
 def create_capa_action(
     session: Session,
     analysis_id: int,

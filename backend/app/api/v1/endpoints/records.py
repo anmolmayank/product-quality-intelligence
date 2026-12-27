@@ -48,6 +48,10 @@ def _record_response(
 def list_records(
     source_type: SourceType | None = None,
     search: str | None = Query(default=None, min_length=1, max_length=200),
+    content_fingerprint: str | None = Query(
+        default=None,
+        pattern="^[0-9a-f]{64}$",
+    ),
     cluster_id: int | None = Query(default=None, ge=1),
     include_duplicates: bool = False,
     offset: int = Query(default=0, ge=0),
@@ -70,6 +74,8 @@ def list_records(
         conditions.append(
             SourceRecord.normalized_description.ilike(f"%{escaped}%", escape="\\")
         )
+    if content_fingerprint is not None:
+        conditions.append(SourceRecord.content_fingerprint == content_fingerprint)
     if not include_duplicates:
         conditions.append(SourceRecord.is_duplicate.is_(False))
     if cluster_id is not None:

@@ -20,8 +20,8 @@ from app.core.config import get_settings
 from app.models import IngestionJob, SourceFile, SourceRecord, UploadBatch
 from app.models.upload_batch import utc_now
 from app.schemas.ingestion import (
-    BatchUploadResponse,
     BatchStatus,
+    BatchUploadResponse,
     FileStatus,
     IndividualFileResult,
     RowRejection,
@@ -203,6 +203,7 @@ def _file_response(source_file: SourceFile) -> IndividualFileResult:
     )
     errors, rejected_rows = _stored_validation_errors(latest_job)
     return IndividualFileResult(
+        source_file_id=source_file.id,
         original_filename=source_file.original_filename,
         source_type=cast(SourceType, source_file.source_type),
         status=cast(FileStatus, source_file.status),

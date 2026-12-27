@@ -18,6 +18,14 @@ ActionStatus = Literal[
 ActionType = Literal["corrective", "preventive"]
 Priority = Literal["low", "medium", "high", "critical"]
 ConclusionType = Literal["fact", "inference", "hypothesis"]
+RootCauseStatus = Literal[
+    "running",
+    "insufficient_evidence",
+    "pending_review",
+    "approved",
+    "rejected",
+    "failed",
+]
 
 
 class GeneratedWhyStep(BaseModel):
@@ -103,14 +111,7 @@ class RootCauseAnalysisResponse(BaseModel):
     cluster_id: int | None
     source_record_id: int | None
     problem_statement: str
-    status: Literal[
-        "running",
-        "insufficient_evidence",
-        "pending_review",
-        "approved",
-        "rejected",
-        "failed",
-    ]
+    status: RootCauseStatus
     review_status: Literal["pending", "approved", "rejected"]
     evidence_record_ids: list[int]
     analysis_data: dict[str, object]
@@ -119,6 +120,13 @@ class RootCauseAnalysisResponse(BaseModel):
     generated_at: datetime
     approved_at: datetime | None
     steps: list[FiveWhyStepResponse]
+
+
+class RootCauseAnalysisPage(BaseModel):
+    total: int
+    offset: int
+    limit: int
+    items: list[RootCauseAnalysisResponse]
 
 
 class RootCauseReviewRequest(BaseModel):

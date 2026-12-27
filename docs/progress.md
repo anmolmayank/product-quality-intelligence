@@ -14,7 +14,13 @@ and `backend/requirements-dev.txt`.
 - [x] Deterministic risk scoring, evidence traceability, root-cause review, and CAPA
   lifecycle in the integrated workflow test. The workflow test uses deterministic
   mocked RCA output; a separate test executes local Ollama structured generation.
-- [x] Complete thread-limited backend suite: 53 passed in one pytest process.
+- [x] Ingestion responses expose source-file IDs for upload, status retrieval, and
+  retry workflows.
+- [x] CAPA action detail, paginated/filterable root-cause analysis listing, and risk
+  assessment detail endpoints.
+- [x] Source-record listing filters by validated SHA-256 content fingerprint while
+  preserving pagination and duplicate controls.
+- [x] Complete thread-limited backend suite: 58 passed in one pytest process.
 
 ## Native Runtime Note
 
@@ -43,6 +49,7 @@ is not part of the mocked workflow test.
 
 ## Remaining Work
 
+- [ ] Integrate the React dashboard with the ingestion, record, risk, root-cause,
+  and CAPA API contracts.
 - [ ] Benchmark 1,000 records with the actual embedding model and report each stage.
-- [ ] Implement the React dashboard and frontend integration.
 - [ ] Validate full Ollama causal analysis with representative synthetic evidence.
