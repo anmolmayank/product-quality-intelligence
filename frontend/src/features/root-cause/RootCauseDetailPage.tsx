@@ -51,6 +51,10 @@ function isInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value)
 }
 
+function isPositiveInteger(value: unknown): value is number {
+  return isInteger(value) && value > 0
+}
+
 function isUnknownArray(value: unknown): value is unknown[] {
   return Array.isArray(value)
 }
@@ -70,8 +74,13 @@ function readAssessmentData(value: Record<string, unknown>): AssessmentData {
     let valid = true
     for (const rawPathValue of rawPaths) {
       const rawPath = rawPathValue
-      if (!isObject(rawPath) || !isInteger(rawPath.path_number) ||
-        !isUnknownArray(rawPath.steps)) {
+      if (
+        !isObject(rawPath) ||
+        !isPositiveInteger(rawPath.path_number) ||
+        !isUnknownArray(rawPath.steps) ||
+        rawPath.steps.length < 1 ||
+        rawPath.steps.length > 5
+      ) {
         valid = false
         break
       }
@@ -80,10 +89,14 @@ function readAssessmentData(value: Record<string, unknown>): AssessmentData {
         if (
           !isObject(rawStep) ||
           !isInteger(rawStep.why_number) ||
+          rawStep.why_number < 1 ||
+          rawStep.why_number > 5 ||
           typeof rawStep.answer !== 'string' ||
+          rawStep.answer.trim().length === 0 ||
           !isConclusionType(rawStep.conclusion_type) ||
           !isUnknownArray(rawStep.evidence_record_ids) ||
-          !rawStep.evidence_record_ids.every(isInteger)
+          rawStep.evidence_record_ids.length === 0 ||
+          !rawStep.evidence_record_ids.every(isPositiveInteger)
         ) {
           valid = false
           break
@@ -96,6 +109,10 @@ function readAssessmentData(value: Record<string, unknown>): AssessmentData {
         })
       }
       if (!valid) break
+      if (steps.some((step, index) => step.why_number !== index + 1)) {
+        valid = false
+        break
+      }
       parsedPaths.push({
         path_number: rawPath.path_number,
         steps,
