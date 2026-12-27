@@ -1,5 +1,6 @@
 import { Alert, Button, Empty, Space, Typography } from 'antd'
 import { normalizeApiError } from '../../services/api/client'
+import { SeverityChart } from './components/SeverityChart'
 import { SummaryMetrics } from './components/SummaryMetrics'
 import { TrendsChart } from './components/TrendsChart'
 import { useAnalyticsSummaryQuery } from './queries'
@@ -56,6 +57,7 @@ export function DashboardPage() {
         </section>
 
         <TrendsChart />
+        <SeverityChart />
       </Space>
     </main>
   )
