@@ -18,6 +18,17 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     DATABASE_URL: str = DEFAULT_DATABASE_URL
     CORS_ORIGINS: list[str] = ["http://localhost:5173"]
+    UPLOAD_DIRECTORY: Path = PROJECT_ROOT / "data" / "uploads"
+    MAX_UPLOAD_FILES: int = 5
+    MAX_UPLOAD_FILE_BYTES: int = 20 * 1024 * 1024
+    MAX_UPLOAD_BATCH_BYTES: int = 50 * 1024 * 1024
+    OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
+    OLLAMA_MODEL: str = "qwen3:1.7b"
+    EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
+    EMBEDDING_DIMENSION: int = 384
+    SIMILARITY_THRESHOLD: float = 0.75
+    DBSCAN_EPSILON: float = 0.25
+    DBSCAN_MIN_SAMPLES: int = 2
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",

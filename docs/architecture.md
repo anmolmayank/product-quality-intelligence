@@ -20,7 +20,7 @@ The backend handles ingestion, persistence, semantic analysis, clustering, prior
 | Persistence | SQLAlchemy + SQLite | Structured data |
 | Embeddings | Sentence Transformers | Semantic representation |
 | Vector retrieval | FAISS | Similarity search |
-| Clustering | scikit-learn | Defect grouping |
+| Clustering | Deterministic cosine DBSCAN | Defect grouping with noise records |
 | LLM | Ollama | Root cause reasoning |
 | Testing | Pytest + Vitest | Automated verification |
 
@@ -29,9 +29,9 @@ The backend handles ingestion, persistence, semantic analysis, clustering, prior
 1. Import source files.
 2. Validate and normalize records.
 3. Detect duplicate submissions.
-4. Generate semantic embeddings.
-5. Retrieve similar records.
-6. Cluster related defects.
+4. Generate local sentence embeddings in batches.
+5. Retrieve similar records with FAISS when installed, otherwise exact cosine search.
+6. Cluster related defects and retain unclustered noise records.
 7. Calculate deterministic priority scores.
 8. Retrieve supporting evidence.
 9. Generate structured 5-Why analysis.
@@ -42,7 +42,9 @@ The backend handles ingestion, persistence, semantic analysis, clustering, prior
 
 SQLite is the source of truth.
 
-FAISS indexes are derived artifacts and must be rebuildable from persisted data.
+Embeddings and cluster assignments are persisted, while indexes are derived artifacts
+and must be rebuildable from persisted data. Similarity scores and cluster-density
+confidence are separate values; cluster confidence is not calibrated probability.
 
 Original defect descriptions and source identifiers must remain available throughout processing.
 
@@ -52,6 +54,15 @@ The target is 1,000 records processed within 2 minutes.
 
 Processing stages must be measured independently.
 LLM inference time must be reported separately from embeddings and clustering.
+Ingestion logs file-validation, normalization, and record-processing durations.
+Embedding and clustering responses include elapsed times, and local Ollama generation
+logs its duration without logging record content. The target is not considered met
+until an end-to-end benchmark uses the actual local embedding model and reports each
+stage separately.
+
+Sentence Transformers, its local model, and FAISS are optional runtime components
+that are not installed with the current backend environment. Their absence is reported
+explicitly; embeddings are never fabricated or replaced by an LLM.
 
 ## 6. Architecture Principles
 

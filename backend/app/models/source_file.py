@@ -58,6 +58,13 @@ class SourceFile(Base):
         nullable=False,
     )
 
+    content_type: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        default="application/octet-stream",
+        server_default="application/octet-stream",
+    )
+
     stored_filename: Mapped[str] = mapped_column(
         String(255),
         nullable=False,

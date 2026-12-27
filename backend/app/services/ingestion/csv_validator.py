@@ -24,6 +24,7 @@ class RejectedCSVRow:
 
     row_number: int
     reason: str
+    raw_values: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -134,6 +135,7 @@ def validate_csv(filename: str, content: bytes) -> CSVValidationResult:
                         f"Expected {len(headers)} columns, "
                         f"found {len(row)}"
                     ),
+                    raw_values=row,
                 )
             )
             continue
@@ -155,6 +157,7 @@ def validate_csv(filename: str, content: bytes) -> CSVValidationResult:
                         "Missing required values: "
                         + ", ".join(sorted(missing_values))
                     ),
+                    raw_values=row,
                 )
             )
             continue

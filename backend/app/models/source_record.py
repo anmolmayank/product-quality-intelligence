@@ -31,6 +31,16 @@ class SourceRecord(Base):
             name="ck_source_records_row_number",
         ),
         CheckConstraint(
+            "severity IN ('unknown', 'low', 'medium', 'high', 'critical', "
+            "'safety_critical')",
+            name="ck_source_records_severity",
+        ),
+        CheckConstraint(
+            "customer_impact >= 1 AND customer_impact <= 5 "
+            "AND business_impact >= 1 AND business_impact <= 5",
+            name="ck_source_records_impact_ranges",
+        ),
+        CheckConstraint(
             "length(original_description) > 0 "
             "AND length(content_fingerprint) = 64",
             name="ck_source_records_evidence",
@@ -76,6 +86,13 @@ class SourceRecord(Base):
         nullable=True,
     )
 
+    source_data: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="{}",
+        server_default="{}",
+    )
+
     row_number: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -94,6 +111,27 @@ class SourceRecord(Base):
     normalized_description: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
+    )
+
+    severity: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="unknown",
+        server_default="unknown",
+    )
+
+    customer_impact: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
+    )
+
+    business_impact: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=1,
+        server_default="1",
     )
 
     content_fingerprint: Mapped[str] = mapped_column(
@@ -133,4 +171,16 @@ class SourceRecord(Base):
         foreign_keys=[duplicate_of_id],
         back_populates="duplicate_of",
         passive_deletes="all",
+    )
+
+    embeddings: Mapped[list["RecordEmbedding"]] = relationship(
+        back_populates="source_record",
+        cascade="save-update, merge",
+        passive_deletes=True,
+    )
+
+    cluster_memberships: Mapped[list["ClusterMembership"]] = relationship(
+        back_populates="source_record",
+        cascade="save-update, merge",
+        passive_deletes=True,
     )

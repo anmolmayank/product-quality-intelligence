@@ -1,0 +1,293 @@
+from collections.abc import Iterator
+from datetime import date, timedelta
+from pathlib import Path
+from typing import NoReturn
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+import app.models
+from app.db.base import Base
+from app.db.session import create_db_engine, get_db
+from app.main import app
+from app.models import SourceFile, SourceRecord, UploadBatch
+from app.schemas.quality import GeneratedRootCause
+
+
+@pytest.fixture
+def database_engine(tmp_path: Path) -> Iterator[Engine]:
+    engine = create_db_engine(f"sqlite:///{tmp_path / 'quality.db'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        batch = UploadBatch(batch_reference="quality-batch")
+        source_file = SourceFile(
+            upload_batch=batch,
+            original_filename="quality.csv",
+            stored_filename="quality-upload",
+            source_type="defect_report",
+            total_records=4,
+            valid_records=4,
+            rejected_records=0,
+        )
+        session.add(source_file)
+        session.flush()
+        records = [
+            SourceRecord(
+                source_file=source_file,
+                external_record_id="R-1",
+                source_data='{"external_record_id": "R-1", "description": "Electric shock near seal"}',
+                row_number=1,
+                record_type="defect_report",
+                original_description="Electric shock near seal",
+                normalized_description="electric shock near seal",
+                content_fingerprint="a" * 64,
+            ),
+            SourceRecord(
+                source_file=source_file,
+                external_record_id="R-2",
+                source_data='{"external_record_id": "R-2", "description": "Seal leak"}',
+                row_number=2,
+                record_type="defect_report",
+                original_description="Seal leak",
+                normalized_description="seal leak",
+                content_fingerprint="a" * 64,
+            ),
+            SourceRecord(
+                source_file=source_file,
+                external_record_id="R-3",
+                source_data='{"external_record_id": "R-3", "description": "Battery fades"}',
+                row_number=3,
+                record_type="defect_report",
+                original_description="Battery fades",
+                normalized_description="battery fades",
+                content_fingerprint="b" * 64,
+            ),
+        ]
+        session.add_all(records)
+        session.flush()
+        session.add(
+            SourceRecord(
+                source_file=source_file,
+                external_record_id="R-1",
+                source_data='{"external_record_id": "R-1", "description": "Electric shock near seal"}',
+                row_number=4,
+                record_type="defect_report",
+                original_description="Electric shock near seal",
+                normalized_description="electric shock near seal",
+                content_fingerprint="a" * 64,
+                duplicate_of_id=records[0].id,
+                is_duplicate=True,
+            )
+        )
+        session.commit()
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def client(database_engine: Engine) -> Iterator[TestClient]:
+    def override_get_db() -> Iterator[Session]:
+        with Session(database_engine) as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def generated_analysis(evidence_ids: list[int]) -> GeneratedRootCause:
+    return GeneratedRootCause(
+        evidence_sufficient=True,
+        root_cause_assessment="The records support a seal installation issue.",
+        paths=[
+            {
+                "path_number": 1,
+                "steps": [
+                    {
+                        "why_number": 1,
+                        "answer": "The seal was not seated consistently.",
+                        "conclusion_type": "inference",
+                        "evidence_record_ids": evidence_ids,
+                    }
+                ],
+            }
+        ],
+    )
+
+
+def test_quality_apis_preserve_evidence_and_gate_actions(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.root_cause as root_cause_service
+
+    records = client.get("/api/v1/records")
+    assert records.status_code == 200
+    assert records.json()["total"] == 3
+    assert len(records.json()["items"]) == 3
+    assert records.json()["items"][0]["source_data"]["external_record_id"] in {
+        "R-1",
+        "R-2",
+        "R-3",
+    }
+    search = client.get("/api/v1/records", params={"search": "seal"})
+    assert search.status_code == 200
+    assert search.json()["total"] == 2
+    assert client.get("/api/v1/records/999").status_code == 404
+
+    assessment = client.post("/api/v1/risks/records/1/assess")
+    assert assessment.status_code == 201
+    assert assessment.json()["frequency"] == 2
+    assert assessment.json()["risk_category"] == "critical"
+    assert assessment.json()["safety_escalation"] is True
+    assert assessment.json()["risk_score"] == 100
+    assert client.get("/api/v1/risks?category=critical").json()["total"] == 1
+    assert client.post("/api/v1/risks/records/999/assess").status_code == 404
+
+    summary = client.get("/api/v1/analytics/summary")
+    assert summary.status_code == 200
+    assert summary.json()["total_records"] == 4
+    assert summary.json()["independent_records"] == 3
+    assert summary.json()["duplicate_submissions"] == 1
+    assert client.get("/api/v1/analytics/trends?days=30").status_code == 200
+    assert client.get("/api/v1/analytics/pareto").json()[
+        "total_independent_records"
+    ] == 3
+
+    monkeypatch.setattr(
+        root_cause_service,
+        "_generate_locally",
+        lambda _prompt: generated_analysis([1, 2]),
+    )
+    analysis_response = client.post(
+        "/api/v1/root-cause/analyze",
+        json={"source_record_id": 1, "problem_statement": "Recurring seal issue"},
+    )
+    assert analysis_response.status_code == 201
+    analysis = analysis_response.json()
+    assert analysis["status"] == "pending_review"
+    assert analysis["evidence_record_ids"] == [1, 2]
+    analysis_id = analysis["id"]
+
+    blocked_action = client.post(
+        f"/api/v1/capa/analyses/{analysis_id}/actions",
+        json={
+            "action_type": "corrective",
+            "title": "Correct seal placement",
+            "description": "Update and control seal placement process",
+            "owner": "Quality team",
+            "priority": "high",
+            "due_date": (date.today() + timedelta(days=14)).isoformat(),
+            "success_criteria": "No leak in verification batch",
+        },
+    )
+    assert blocked_action.status_code == 409
+
+    review = client.post(
+        f"/api/v1/root-cause/analyses/{analysis_id}/review",
+        json={"decision": "approved", "reviewer": "Quality lead"},
+    )
+    assert review.status_code == 200
+    assert review.json()["status"] == "approved"
+    action_response = client.post(
+        f"/api/v1/capa/analyses/{analysis_id}/actions",
+        json={
+            "action_type": "corrective",
+            "title": "Correct seal placement",
+            "description": "Update and control seal placement process",
+            "owner": "Quality team",
+            "priority": "high",
+            "due_date": (date.today() + timedelta(days=14)).isoformat(),
+            "success_criteria": "No leak in verification batch",
+        },
+    )
+    assert action_response.status_code == 201
+    action_id = action_response.json()["id"]
+    for next_status in ("open", "in_progress", "implemented"):
+        update = client.patch(
+            f"/api/v1/capa/actions/{action_id}",
+            json={"status": next_status, "changed_by": "Quality team"},
+        )
+        assert update.status_code == 200
+    verify_without_evidence = client.patch(
+        f"/api/v1/capa/actions/{action_id}",
+        json={"status": "verified", "changed_by": "Quality team"},
+    )
+    assert verify_without_evidence.status_code == 409
+    verified = client.patch(
+        f"/api/v1/capa/actions/{action_id}",
+        json={
+            "status": "verified",
+            "changed_by": "Quality team",
+            "verification_evidence": "Two production lots passed leak testing",
+        },
+    )
+    assert verified.status_code == 200
+    assert verified.json()["status"] == "verified"
+    assert len(verified.json()["history"]) == 5
+    assert client.get("/api/v1/analytics/capa").json()["status_counts"] == {
+        "verified": 1
+    }
+
+
+def test_root_cause_rejects_uncited_evidence_and_persists_failed_attempt(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.root_cause as root_cause_service
+
+    monkeypatch.setattr(
+        root_cause_service,
+        "_generate_locally",
+        lambda _prompt: generated_analysis([999]),
+    )
+    response = client.post(
+        "/api/v1/root-cause/analyze",
+        json={"source_record_id": 1, "problem_statement": "Recurring seal issue"},
+    )
+    assert response.status_code == 503
+    analysis_id = response.json()["detail"]["analysis_id"]
+    stored = client.get(f"/api/v1/root-cause/analyses/{analysis_id}")
+    assert stored.status_code == 200
+    assert stored.json()["status"] == "failed"
+    assert "outside the retrieved evidence" in stored.json()["analysis_data"]["error"]
+
+
+def test_insufficient_root_cause_evidence_does_not_call_model(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.root_cause as root_cause_service
+
+    def should_not_generate(_prompt: str) -> GeneratedRootCause:
+        pytest.fail("The local model must not run with one independent record")
+
+    monkeypatch.setattr(root_cause_service, "_generate_locally", should_not_generate)
+    response = client.post(
+        "/api/v1/root-cause/analyze",
+        json={"source_record_id": 3, "problem_statement": "Battery issue"},
+    )
+    assert response.status_code == 201
+    assert response.json()["status"] == "insufficient_evidence"
+
+
+def test_embedding_endpoint_reports_unavailable_local_model_explicitly(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.api.v1.endpoints.semantic as semantic_endpoint
+    from app.services.semantic.embeddings import EmbeddingUnavailable
+
+    def unavailable(*_args: object, **_kwargs: object) -> NoReturn:
+        raise EmbeddingUnavailable("Local embedding model is unavailable")
+
+    monkeypatch.setattr(semantic_endpoint, "generate_embeddings", unavailable)
+    response = client.post(
+        "/api/v1/semantic/embeddings",
+        json={"record_ids": [1]},
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Local embedding model is unavailable"
