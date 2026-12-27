@@ -1,5 +1,6 @@
 """Response schemas for PQI ingestion operations."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -119,3 +120,31 @@ class BatchUploadResponse(BaseModel):
                 "failed_files must match the validation_failed and failed files"
             )
         return self
+
+
+class BatchFileSummary(BaseModel):
+    source_file_id: int = Field(ge=1)
+    original_filename: str = Field(min_length=1)
+    source_type: SourceType
+    status: FileStatus
+    total_records: int = Field(ge=0)
+    valid_records: int = Field(ge=0)
+    rejected_records: int = Field(ge=0)
+
+
+class IngestionBatchSummary(BaseModel):
+    batch_reference: str = Field(min_length=1, max_length=36)
+    status: BatchStatus
+    created_at: datetime
+    completed_at: datetime | None
+    total_files: int = Field(ge=0, le=5)
+    successful_files: int = Field(ge=0)
+    failed_files: int = Field(ge=0)
+    files: list[BatchFileSummary]
+
+
+class IngestionBatchPage(BaseModel):
+    total: int = Field(ge=0)
+    offset: int = Field(ge=0)
+    limit: int = Field(ge=1, le=100)
+    items: list[IngestionBatchSummary]

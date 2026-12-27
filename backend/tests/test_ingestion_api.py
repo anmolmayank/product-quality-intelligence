@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,153 @@ def client(database_engine: Engine) -> Iterator[TestClient]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+def test_recent_batch_listing_returns_empty_page_and_validates_pagination(
+    client: TestClient,
+) -> None:
+    response = client.get("/api/v1/ingestion/batches")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "total": 0,
+        "offset": 0,
+        "limit": 20,
+        "items": [],
+    }
+    assert client.get(
+        "/api/v1/ingestion/batches",
+        params={"offset": -1},
+    ).status_code == 422
+    assert client.get(
+        "/api/v1/ingestion/batches",
+        params={"limit": 0},
+    ).status_code == 422
+    assert client.get(
+        "/api/v1/ingestion/batches",
+        params={"limit": 101},
+    ).status_code == 422
+
+
+def test_recent_batch_listing_paginates_newest_first_with_file_summaries(
+    client: TestClient,
+    database_engine: Engine,
+) -> None:
+    timestamp = datetime(2026, 12, 1, tzinfo=UTC)
+    with Session(database_engine) as session:
+        older = UploadBatch(
+            batch_reference="older-batch",
+            status="completed",
+            created_at=timestamp - timedelta(days=1),
+            completed_at=timestamp,
+        )
+        tied_first = UploadBatch(
+            batch_reference="tied-first",
+            status="partially_failed",
+            created_at=timestamp,
+            completed_at=timestamp,
+        )
+        tied_last = UploadBatch(
+            batch_reference="tied-last",
+            status="processing",
+            created_at=timestamp,
+        )
+        session.add_all([older, tied_first, tied_last])
+        session.flush()
+        session.add_all(
+            [
+                SourceFile(
+                    upload_batch=older,
+                    original_filename="older.csv",
+                    stored_filename="older.upload",
+                    source_type="defect_report",
+                    status="completed",
+                    total_records=1,
+                    valid_records=1,
+                    rejected_records=0,
+                ),
+                SourceFile(
+                    upload_batch=tied_first,
+                    original_filename="valid.csv",
+                    stored_filename="valid.upload",
+                    source_type="warranty_claim",
+                    status="completed",
+                    total_records=2,
+                    valid_records=2,
+                    rejected_records=0,
+                ),
+                SourceFile(
+                    upload_batch=tied_first,
+                    original_filename="partial.csv",
+                    stored_filename="partial.upload",
+                    source_type="support_ticket",
+                    status="validation_failed",
+                    total_records=3,
+                    valid_records=2,
+                    rejected_records=1,
+                ),
+                SourceFile(
+                    upload_batch=tied_last,
+                    original_filename="processing.csv",
+                    stored_filename="processing.upload",
+                    source_type="defect_report",
+                    status="processing",
+                    total_records=4,
+                    valid_records=3,
+                    rejected_records=1,
+                ),
+            ]
+        )
+        session.commit()
+
+    first_page = client.get(
+        "/api/v1/ingestion/batches",
+        params={"offset": 0, "limit": 2},
+    )
+    assert first_page.status_code == 200
+    first_body = first_page.json()
+    assert first_body["total"] == 3
+    assert first_body["offset"] == 0
+    assert first_body["limit"] == 2
+    assert [item["batch_reference"] for item in first_body["items"]] == [
+        "tied-last",
+        "tied-first",
+    ]
+    assert first_body["items"][0]["total_files"] == 1
+    assert first_body["items"][0]["successful_files"] == 0
+    assert first_body["items"][0]["failed_files"] == 0
+    assert first_body["items"][0]["files"] == [
+        {
+            "source_file_id": first_body["items"][0]["files"][0]["source_file_id"],
+            "original_filename": "processing.csv",
+            "source_type": "defect_report",
+            "status": "processing",
+            "total_records": 4,
+            "valid_records": 3,
+            "rejected_records": 1,
+        }
+    ]
+    assert "rejected_rows" not in first_body["items"][0]["files"][0]
+    assert first_body["items"][1]["total_files"] == 2
+    assert first_body["items"][1]["successful_files"] == 1
+    assert first_body["items"][1]["failed_files"] == 1
+    assert [item["original_filename"] for item in first_body["items"][1]["files"]] == [
+        "valid.csv",
+        "partial.csv",
+    ]
+    assert first_body["items"][1]["completed_at"] is not None
+
+    second_page = client.get(
+        "/api/v1/ingestion/batches",
+        params={"offset": 2, "limit": 2},
+    )
+    assert second_page.status_code == 200
+    assert second_page.json()["total"] == 3
+    assert second_page.json()["offset"] == 2
+    assert second_page.json()["limit"] == 2
+    assert [
+        item["batch_reference"] for item in second_page.json()["items"]
+    ] == ["older-batch"]
 
 
 def test_upload_batch_preserves_valid_file_when_another_file_fails(

@@ -2,18 +2,23 @@
 
 from email import policy
 from email.parser import BytesParser
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.session import get_db
-from app.schemas.ingestion import BatchUploadResponse, SourceType
+from app.schemas.ingestion import (
+    BatchUploadResponse,
+    IngestionBatchPage,
+    SourceType,
+)
 from app.services.ingestion.batch_service import (
     UploadedCSV,
     get_batch_response,
+    list_upload_batches,
     process_upload_batch,
     retry_source_file,
 )
@@ -166,6 +171,25 @@ async def upload_batch(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from error
+
+
+@router.get(
+    "/batches",
+    response_model=IngestionBatchPage,
+    summary="List recent ingestion batches",
+)
+def read_batches(
+    session: Annotated[Session, Depends(get_db)],
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> IngestionBatchPage:
+    total, items = list_upload_batches(session, offset=offset, limit=limit)
+    return IngestionBatchPage(
+        total=total,
+        offset=offset,
+        limit=limit,
+        items=items,
+    )
 
 
 @router.get(

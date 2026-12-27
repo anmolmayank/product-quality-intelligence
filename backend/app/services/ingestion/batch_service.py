@@ -20,10 +20,12 @@ from app.core.config import get_settings
 from app.models import IngestionJob, SourceFile, SourceRecord, UploadBatch
 from app.models.upload_batch import utc_now
 from app.schemas.ingestion import (
+    BatchFileSummary,
     BatchStatus,
     BatchUploadResponse,
     FileStatus,
     IndividualFileResult,
+    IngestionBatchSummary,
     RowRejection,
     SourceType,
 )
@@ -363,6 +365,84 @@ def get_batch_response(
         failed_files=failed_files,
         files=files,
     )
+
+
+def list_upload_batches(
+    session: Session,
+    *,
+    offset: int,
+    limit: int,
+) -> tuple[int, list[IngestionBatchSummary]]:
+    total = session.scalar(select(func.count(UploadBatch.id))) or 0
+    batches = session.scalars(
+        select(UploadBatch)
+        .order_by(UploadBatch.created_at.desc(), UploadBatch.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    if not batches:
+        return total, []
+
+    batch_ids = [batch.id for batch in batches]
+    source_file_rows = session.execute(
+        select(
+            SourceFile.batch_id,
+            SourceFile.id,
+            SourceFile.original_filename,
+            SourceFile.source_type,
+            SourceFile.status,
+            SourceFile.total_records,
+            SourceFile.valid_records,
+            SourceFile.rejected_records,
+        )
+        .where(SourceFile.batch_id.in_(batch_ids))
+        .order_by(SourceFile.batch_id, SourceFile.id)
+    ).all()
+    files_by_batch: dict[int, list[BatchFileSummary]] = {
+        batch_id: [] for batch_id in batch_ids
+    }
+    for (
+        batch_id,
+        source_file_id,
+        original_filename,
+        source_type,
+        file_status,
+        total_records,
+        valid_records,
+        rejected_records,
+    ) in source_file_rows:
+        files_by_batch[batch_id].append(
+            BatchFileSummary(
+                source_file_id=source_file_id,
+                original_filename=original_filename,
+                source_type=cast(SourceType, source_type),
+                status=cast(FileStatus, file_status),
+                total_records=total_records,
+                valid_records=valid_records,
+                rejected_records=rejected_records,
+            )
+        )
+
+    items = []
+    for batch in batches:
+        files = files_by_batch[batch.id]
+        items.append(
+            IngestionBatchSummary(
+                batch_reference=batch.batch_reference,
+                status=cast(BatchStatus, batch.status),
+                created_at=batch.created_at,
+                completed_at=batch.completed_at,
+                total_files=len(files),
+                successful_files=sum(
+                    file.status in {"validated", "completed"} for file in files
+                ),
+                failed_files=sum(
+                    file.status in {"validation_failed", "failed"} for file in files
+                ),
+                files=files,
+            )
+        )
+    return total, items
 
 
 def process_upload_batch(

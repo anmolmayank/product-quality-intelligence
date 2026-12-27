@@ -18,6 +18,14 @@ ActionStatus = Literal[
 ActionType = Literal["corrective", "preventive"]
 Priority = Literal["low", "medium", "high", "critical"]
 ConclusionType = Literal["fact", "inference", "hypothesis"]
+RecordSeverity = Literal[
+    "unknown",
+    "low",
+    "medium",
+    "high",
+    "critical",
+    "safety_critical",
+]
 RootCauseStatus = Literal[
     "running",
     "insufficient_evidence",
@@ -218,11 +226,18 @@ class ParetoItem(BaseModel):
     description: str
     frequency: int
     cumulative_percent: float
+    source_record_ids: list[int]
+    cluster_ids: list[int]
 
 
 class ParetoResponse(BaseModel):
     total_independent_records: int
     items: list[ParetoItem]
+
+
+class SeverityDistributionResponse(BaseModel):
+    total_independent_records: int
+    counts: dict[RecordSeverity, int]
 
 
 class CapaAnalyticsResponse(BaseModel):

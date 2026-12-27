@@ -1,5 +1,7 @@
 """Quality trend, risk, Pareto, and CAPA analytics endpoints."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -9,12 +11,14 @@ from app.schemas.quality import (
     AnalyticsSummaryResponse,
     CapaAnalyticsResponse,
     ParetoResponse,
+    SeverityDistributionResponse,
     TrendResponse,
 )
 from app.services.analytics import (
     capa_metrics,
     pareto_metrics,
     record_trends,
+    severity_distribution,
     summary_metrics,
 )
 
@@ -49,6 +53,13 @@ def read_pareto(
         return pareto_metrics(session, limit)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.get("/severity", response_model=SeverityDistributionResponse)
+def read_severity_distribution(
+    session: Annotated[Session, Depends(get_db)],
+) -> SeverityDistributionResponse:
+    return severity_distribution(session)
 
 
 @router.get("/capa", response_model=CapaAnalyticsResponse)

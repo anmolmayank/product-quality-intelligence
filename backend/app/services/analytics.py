@@ -2,12 +2,14 @@
 
 from collections import Counter
 from datetime import date, timedelta
+from typing import cast
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models import (
     CapaAction,
+    ClusterMembership,
     DefectCluster,
     RiskAssessment,
     SourceRecord,
@@ -17,6 +19,8 @@ from app.schemas.quality import (
     CapaAnalyticsResponse,
     ParetoItem,
     ParetoResponse,
+    RecordSeverity,
+    SeverityDistributionResponse,
     TrendPoint,
     TrendResponse,
 )
@@ -114,6 +118,11 @@ def record_trends(
 def pareto_metrics(session: Session, limit: int) -> ParetoResponse:
     if not 1 <= limit <= 100:
         raise ValueError("limit must be between 1 and 100")
+    total = session.scalar(
+        select(func.count(SourceRecord.id)).where(
+            SourceRecord.is_duplicate.is_(False)
+        )
+    ) or 0
     grouped = session.execute(
         select(
             SourceRecord.content_fingerprint,
@@ -123,11 +132,45 @@ def pareto_metrics(session: Session, limit: int) -> ParetoResponse:
         .where(SourceRecord.is_duplicate.is_(False))
         .group_by(SourceRecord.content_fingerprint)
         .order_by(func.count(SourceRecord.id).desc(), SourceRecord.content_fingerprint)
+        .limit(limit)
     ).all()
-    total = sum(row[2] for row in grouped)
+
+    record_ids_by_fingerprint: dict[str, set[int]] = {}
+    cluster_ids_by_fingerprint: dict[str, set[int]] = {}
+    fingerprints = [fingerprint for fingerprint, _, _ in grouped]
+    if fingerprints:
+        associations = session.execute(
+            select(
+                SourceRecord.content_fingerprint,
+                SourceRecord.id,
+                DefectCluster.id,
+            )
+            .outerjoin(
+                ClusterMembership,
+                ClusterMembership.source_record_id == SourceRecord.id,
+            )
+            .outerjoin(
+                DefectCluster,
+                and_(
+                    DefectCluster.id == ClusterMembership.cluster_id,
+                    DefectCluster.status == "active",
+                ),
+            )
+            .where(
+                SourceRecord.is_duplicate.is_(False),
+                SourceRecord.content_fingerprint.in_(fingerprints),
+            )
+        ).all()
+        for fingerprint, record_id, cluster_id in associations:
+            record_ids_by_fingerprint.setdefault(fingerprint, set()).add(record_id)
+            if cluster_id is not None:
+                cluster_ids_by_fingerprint.setdefault(fingerprint, set()).add(
+                    cluster_id
+                )
+
     cumulative = 0
     items: list[ParetoItem] = []
-    for fingerprint, description, frequency in grouped[:limit]:
+    for fingerprint, description, frequency in grouped:
         cumulative += frequency
         items.append(
             ParetoItem(
@@ -135,9 +178,39 @@ def pareto_metrics(session: Session, limit: int) -> ParetoResponse:
                 description=description,
                 frequency=frequency,
                 cumulative_percent=round(100 * cumulative / total, 2) if total else 0,
+                source_record_ids=sorted(
+                    record_ids_by_fingerprint.get(fingerprint, set())
+                ),
+                cluster_ids=sorted(
+                    cluster_ids_by_fingerprint.get(fingerprint, set())
+                ),
             )
         )
     return ParetoResponse(total_independent_records=total, items=items)
+
+
+def severity_distribution(session: Session) -> SeverityDistributionResponse:
+    severity_values: tuple[RecordSeverity, ...] = (
+        "unknown",
+        "low",
+        "medium",
+        "high",
+        "critical",
+        "safety_critical",
+    )
+    counts: dict[RecordSeverity, int] = dict.fromkeys(severity_values, 0)
+    grouped = session.execute(
+        select(SourceRecord.severity, func.count(SourceRecord.id))
+        .where(SourceRecord.is_duplicate.is_(False))
+        .group_by(SourceRecord.severity)
+    )
+    for severity, count in grouped:
+        counts[cast(RecordSeverity, severity)] = count
+
+    return SeverityDistributionResponse(
+        total_independent_records=sum(counts.values()),
+        counts=counts,
+    )
 
 
 def capa_metrics(session: Session) -> CapaAnalyticsResponse:

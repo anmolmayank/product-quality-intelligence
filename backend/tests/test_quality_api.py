@@ -5,7 +5,7 @@ from typing import NoReturn
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, delete, select
 from sqlalchemy.orm import Session
 
 import app.models
@@ -14,6 +14,8 @@ from app.db.session import create_db_engine, get_db
 from app.main import app
 from app.models import (
     CapaAction,
+    ClusterMembership,
+    DefectCluster,
     FiveWhyStep,
     RootCauseAnalysis,
     SourceFile,
@@ -291,6 +293,179 @@ def test_quality_apis_preserve_evidence_and_gate_actions(
     assert capa_page.json()["items"][0]["status"] == "verified"
     assert client.get("/api/v1/analytics/capa").json()["status_counts"] == {
         "verified": 1
+    }
+
+
+def test_pareto_drilldown_keeps_independent_records_and_active_clusters(
+    client: TestClient,
+    database_engine: Engine,
+) -> None:
+    with Session(database_engine) as session:
+        records = session.scalars(
+            select(SourceRecord).order_by(SourceRecord.id)
+        ).all()
+        cluster_one = DefectCluster(
+            label="Seal defects A",
+            summary="First active seal cluster",
+            member_count=2,
+            status="active",
+        )
+        cluster_two = DefectCluster(
+            label="Seal defects B",
+            summary="Second active seal cluster",
+            member_count=2,
+            status="active",
+        )
+        archived_cluster = DefectCluster(
+            label="Archived battery cluster",
+            summary="Old grouping",
+            member_count=1,
+            status="archived",
+        )
+        duplicate_only_cluster = DefectCluster(
+            label="Duplicate-only cluster",
+            summary="Membership belongs only to a duplicate submission",
+            member_count=1,
+            status="active",
+        )
+        session.add_all(
+            [cluster_one, cluster_two, archived_cluster, duplicate_only_cluster]
+        )
+        session.flush()
+        record_ids = [record.id for record in records]
+        cluster_ids = [cluster_one.id, cluster_two.id]
+        session.add_all(
+            [
+                ClusterMembership(
+                    cluster_id=cluster_one.id,
+                    source_record_id=records[0].id,
+                    cluster_confidence=0.9,
+                ),
+                ClusterMembership(
+                    cluster_id=cluster_one.id,
+                    source_record_id=records[1].id,
+                    cluster_confidence=0.8,
+                ),
+                ClusterMembership(
+                    cluster_id=cluster_two.id,
+                    source_record_id=records[0].id,
+                    cluster_confidence=0.7,
+                ),
+                ClusterMembership(
+                    cluster_id=cluster_two.id,
+                    source_record_id=records[3].id,
+                    cluster_confidence=0.9,
+                ),
+                ClusterMembership(
+                    cluster_id=archived_cluster.id,
+                    source_record_id=records[2].id,
+                    cluster_confidence=0.8,
+                ),
+                ClusterMembership(
+                    cluster_id=duplicate_only_cluster.id,
+                    source_record_id=records[3].id,
+                    cluster_confidence=0.9,
+                ),
+            ]
+        )
+        session.commit()
+
+    limited = client.get("/api/v1/analytics/pareto", params={"limit": 1})
+    assert limited.status_code == 200
+    limited_body = limited.json()
+    assert limited_body["total_independent_records"] == 3
+    assert len(limited_body["items"]) == 1
+    assert limited_body["items"][0]["frequency"] == 2
+    assert limited_body["items"][0]["source_record_ids"] == [
+        record_ids[0],
+        record_ids[1],
+    ]
+    assert limited_body["items"][0]["cluster_ids"] == sorted(cluster_ids)
+    assert limited_body["items"][0]["cumulative_percent"] == 66.67
+
+    complete = client.get("/api/v1/analytics/pareto", params={"limit": 2})
+    assert complete.status_code == 200
+    assert len(complete.json()["items"]) == 2
+    assert complete.json()["items"][1]["source_record_ids"] == [record_ids[2]]
+    assert complete.json()["items"][1]["cluster_ids"] == []
+    assert complete.json()["items"][1]["cumulative_percent"] == 100
+
+
+def test_severity_distribution_includes_zero_counts_and_excludes_duplicates(
+    client: TestClient,
+    database_engine: Engine,
+) -> None:
+    with Session(database_engine) as session:
+        records = session.scalars(
+            select(SourceRecord).order_by(SourceRecord.id)
+        ).all()
+        records[0].severity = "low"
+        records[1].severity = "medium"
+        records[2].severity = "high"
+        records[3].severity = "unknown"
+        source_file_id = records[0].source_file_id
+        session.add_all(
+            [
+                SourceRecord(
+                    source_file_id=source_file_id,
+                    row_number=5,
+                    record_type="defect_report",
+                    original_description="Critical defect",
+                    normalized_description="critical defect",
+                    content_fingerprint="c" * 64,
+                    severity="critical",
+                ),
+                SourceRecord(
+                    source_file_id=source_file_id,
+                    row_number=6,
+                    record_type="defect_report",
+                    original_description="Safety critical defect",
+                    normalized_description="safety critical defect",
+                    content_fingerprint="d" * 64,
+                    severity="safety_critical",
+                ),
+            ]
+        )
+        session.commit()
+
+    response = client.get("/api/v1/analytics/severity")
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_independent_records": 5,
+        "counts": {
+            "unknown": 0,
+            "low": 1,
+            "medium": 1,
+            "high": 1,
+            "critical": 1,
+            "safety_critical": 1,
+        },
+    }
+
+
+def test_severity_distribution_returns_zero_categories_for_empty_database(
+    client: TestClient,
+    database_engine: Engine,
+) -> None:
+    with Session(database_engine) as session:
+        session.execute(
+            delete(SourceRecord).where(SourceRecord.is_duplicate.is_(True))
+        )
+        session.execute(delete(SourceRecord))
+        session.commit()
+
+    response = client.get("/api/v1/analytics/severity")
+    assert response.status_code == 200
+    assert response.json() == {
+        "total_independent_records": 0,
+        "counts": {
+            "unknown": 0,
+            "low": 0,
+            "medium": 0,
+            "high": 0,
+            "critical": 0,
+            "safety_critical": 0,
+        },
     }
 
 

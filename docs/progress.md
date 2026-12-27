@@ -22,7 +22,14 @@ and `backend/requirements-dev.txt`.
   filtering and ordering.
 - [x] Source-record listing filters by validated SHA-256 content fingerprint while
   preserving pagination and duplicate controls.
-- [x] Complete thread-limited backend suite: 59 passed in one pytest process.
+- [x] Pareto analytics includes independent record IDs and active cluster IDs for
+  drill-down while excluding duplicate submissions and retaining full-population
+  cumulative percentages.
+- [x] Severity distribution analytics reports independent records for all six
+  supported severities, including zero-count categories.
+- [x] Recent ingestion batches are paginated newest-first with stable ordering and
+  concise file summaries.
+- [x] Complete thread-limited backend suite: 64 passed in one pytest process.
 
 ## Native Runtime Note
 
