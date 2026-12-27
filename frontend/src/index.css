@@ -1,7 +1,6 @@
 :root {
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  color: #172033;
-  background-color: #f5f7fb;
+  font-family: Inter, "Segoe UI", Roboto, sans-serif;
+  color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -20,4 +19,63 @@ body {
 
 #root {
   min-height: 100vh;
+}
+
+.pqi-shell {
+  min-height: 100vh;
+}
+
+.pqi-main-layout {
+  min-width: 0;
+}
+
+.pqi-sidebar .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+}
+
+.pqi-sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 72px;
+  padding: 0 20px;
+}
+
+.pqi-sidebar-menu {
+  flex: 1;
+  border-inline-end: 0 !important;
+}
+
+.pqi-sidebar-footer {
+  padding: 16px 20px;
+}
+
+.pqi-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-inline: 24px;
+  border-block-end: 1px solid rgba(31, 56, 51, 0.08);
+}
+
+.pqi-header-copy {
+  min-width: 0;
+}
+
+.pqi-content {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+
+.pqi-placeholder-card {
+  min-height: 220px;
+}
+
+@media (max-width: 576px) {
+  .pqi-header {
+    padding-inline: 16px;
+  }
 }

@@ -1,0 +1,36 @@
+export const pqiTokens = {
+  colors: {
+    primary: '#28675D',
+    primaryHover: '#34796E',
+    primaryActive: '#1F554D',
+    primarySoft: '#E8F2EF',
+    pageBackground: '#F4F7F6',
+    surface: '#FFFFFF',
+    text: '#1D2D2A',
+    textSecondary: '#65736F',
+    border: '#DDE5E2',
+    success: '#34765A',
+    warning: '#9A641F',
+    error: '#B54745',
+  },
+  typography: {
+    fontFamily: 'Inter, "Segoe UI", Roboto, sans-serif',
+    fontSize: 14,
+    headingFontFamily: 'Inter, "Segoe UI", Roboto, sans-serif',
+  },
+  spacing: {
+    xs: 4,
+    sm: 8,
+    md: 16,
+    lg: 24,
+    xl: 32,
+    page: 28,
+    sidebarWidth: 252,
+    headerHeight: 64,
+  },
+  borderRadius: {
+    small: 6,
+    medium: 10,
+    large: 14,
+  },
+} as const

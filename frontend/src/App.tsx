@@ -1,9 +1,11 @@
+import { AppProviders } from './app/providers'
+import { AppRouter } from './app/router'
+
 function App() {
   return (
-    <main>
-      <h1>Product Quality Intelligence</h1>
-      <p>The PQI frontend foundation is ready.</p>
-    </main>
+    <AppProviders>
+      <AppRouter />
+    </AppProviders>
   )
 }
 
