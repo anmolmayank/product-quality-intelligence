@@ -19,13 +19,17 @@ from app.core.config import get_settings
 from app.models import RecordEmbedding, SourceRecord
 from app.schemas.semantic import (
     EmbeddingGenerationResponse,
-    SimilarRecord,
     SimilaritySearchResponse,
+    SimilarRecord,
 )
 
 
 class EmbeddingUnavailable(RuntimeError):
     """Raised when local embedding dependencies or model weights are unavailable."""
+
+
+class FaissWorkerError(RuntimeError):
+    """Raised when isolated FAISS index work fails."""
 
 
 class TextEmbedder(Protocol):
@@ -235,17 +239,18 @@ def _faiss_search(
             timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise RuntimeError(f"FAISS worker could not complete: {error}") from error
+        raise FaissWorkerError(f"FAISS worker could not complete: {error}") from error
     if completed.returncode != 0:
         detail = completed.stderr.strip()[-1000:]
-        raise RuntimeError(f"FAISS worker failed: {detail}")
+        detail = detail or f"exit code {completed.returncode}"
+        raise FaissWorkerError(f"FAISS worker failed: {detail}")
 
     try:
         response = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
-        raise RuntimeError("FAISS worker returned invalid JSON") from error
+        raise FaissWorkerError("FAISS worker returned invalid JSON") from error
     if not isinstance(response, dict) or not isinstance(response.get("results"), list):
-        raise RuntimeError("FAISS worker returned an invalid response")
+        raise FaissWorkerError("FAISS worker returned an invalid response")
     results: list[tuple[int, float]] = []
     for result in response["results"]:
         if (
@@ -253,7 +258,7 @@ def _faiss_search(
             or not isinstance(result.get("record_id"), int)
             or not isinstance(result.get("score"), (int, float))
         ):
-            raise RuntimeError("FAISS worker returned an invalid result entry")
+            raise FaissWorkerError("FAISS worker returned an invalid result entry")
         results.append((result["record_id"], float(result["score"])))
     return results
 

@@ -8,9 +8,9 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import ClusterMembership, DefectCluster
 from app.schemas.semantic import (
+    ClusteringResponse,
     ClusterMembershipResponse,
     ClusterResponse,
-    ClusteringResponse,
     EmbeddingGenerationResponse,
     EmbeddingRequest,
     SimilaritySearchResponse,
@@ -18,6 +18,7 @@ from app.schemas.semantic import (
 from app.services.semantic.clustering import cluster_embedded_records
 from app.services.semantic.embeddings import (
     EmbeddingUnavailable,
+    FaissWorkerError,
     generate_embeddings,
     search_similar_records,
 )
@@ -68,6 +69,11 @@ def find_similar_records(
     except LookupError as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(error),
+        ) from error
+    except FaissWorkerError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(error),
         ) from error
     except ValueError as error:

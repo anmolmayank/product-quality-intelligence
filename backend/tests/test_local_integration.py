@@ -1,15 +1,25 @@
-import json
+import hashlib
 import importlib.util
+import json
+import struct
+import subprocess
+import sys
+import textwrap
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
+from typing import cast
 from urllib.error import URLError
 from urllib.request import urlopen
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
+import app.services.root_cause as root_cause_service
+from app.api.v1.endpoints import semantic as semantic_endpoint
 from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import create_db_engine
@@ -18,8 +28,8 @@ from app.models import (
     ClusterMembership,
     DefectCluster,
     RecordEmbedding,
-    RootCauseAnalysis,
     RiskAssessment,
+    RootCauseAnalysis,
     SourceFile,
     SourceRecord,
     UploadBatch,
@@ -31,18 +41,19 @@ from app.schemas.quality import (
     RootCauseRequest,
     RootCauseReviewRequest,
 )
-import app.services.root_cause as root_cause_service
 from app.services.capa import create_capa_action, update_capa_action
 from app.services.ingestion.batch_service import UploadedCSV, process_upload_batch
+from app.services.risk import assess_risk
 from app.services.root_cause import (
     analyze_root_cause,
     review_root_cause_analysis,
 )
-from app.services.risk import assess_risk
 from app.services.semantic.clustering import cluster_embedded_records
 from app.services.semantic.embeddings import (
     EmbeddingUnavailable,
+    FaissWorkerError,
     SentenceTransformerEmbedder,
+    _faiss_search,
     generate_embeddings,
     get_embedder,
     search_similar_records,
@@ -168,6 +179,170 @@ def test_faiss_index_persists_loads_and_returns_cosine_neighbors(
         second_search = search_similar_records(session, records[0].id, top_k=2)
         assert second_search.results[0].source_record_id == records[1].id
         assert index_files[0].stat().st_ino == inode_before_load
+
+
+def _worker_vectors(swapped: bool) -> list[list[float]]:
+    first = [0.0] * 384
+    second = [0.0] * 384
+    first[0] = 1.0
+    second[1] = 1.0
+    return [second, first] if swapped else [first, second]
+
+
+def _require_faiss_worker_dependencies() -> None:
+    if (
+        importlib.util.find_spec("faiss") is None
+        or importlib.util.find_spec("numpy") is None
+    ):
+        pytest.skip("FAISS CPU and NumPy are required for worker persistence tests")
+
+
+def _vector_fingerprint_for_test(vectors: list[list[float]]) -> str:
+    payload = len(vectors).to_bytes(8, "little")
+    payload += len(vectors[0]).to_bytes(8, "little")
+    payload += b"".join(
+        struct.pack("<f", value)
+        for vector in vectors
+        for value in vector
+    )
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _run_faiss_search(vectors: list[list[float]]) -> list[tuple[int, float]]:
+    results = _faiss_search(
+        "pqi-worker-hardening-test",
+        384,
+        [101, 102],
+        vectors,
+        [1.0] + [0.0] * 383,
+        999,
+        1,
+    )
+    assert results is not None
+    return results
+
+
+def test_faiss_worker_serializes_concurrent_rebuilds(
+    engine: Engine,
+) -> None:
+    _require_faiss_worker_dependencies()
+    settings = get_settings()
+    vectors = [_worker_vectors(swapped) for swapped in (False, True, False)]
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        results = list(executor.map(_run_faiss_search, vectors))
+
+    assert [result[0][0] for result in results] == [101, 102, 101]
+    _run_faiss_search(vectors[-1])
+    manifest_path = next(settings.VECTOR_INDEX_DIRECTORY.glob("pqi-*.json"))
+    metadata = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert metadata["vector_fingerprint"] == _vector_fingerprint_for_test(vectors[-1])
+    assert (settings.VECTOR_INDEX_DIRECTORY / metadata["index_filename"]).is_file()
+
+
+def test_faiss_worker_rebuilds_when_vectors_change_but_ids_do_not(
+    engine: Engine,
+) -> None:
+    _require_faiss_worker_dependencies()
+    settings = get_settings()
+    original_vectors = _worker_vectors(False)
+    changed_vectors = _worker_vectors(True)
+
+    assert _run_faiss_search(original_vectors)[0][0] == 101
+    assert _run_faiss_search(changed_vectors)[0][0] == 102
+
+    manifest_path = next(settings.VECTOR_INDEX_DIRECTORY.glob("pqi-*.json"))
+    metadata = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert metadata["vector_fingerprint"] == _vector_fingerprint_for_test(
+        changed_vectors
+    )
+    assert len(list(settings.VECTOR_INDEX_DIRECTORY.glob("*.faiss"))) == 2
+
+
+def test_faiss_worker_failed_manifest_publish_keeps_previous_generation_recoverable(
+    engine: Engine,
+) -> None:
+    _require_faiss_worker_dependencies()
+    settings = get_settings()
+    request_base = {
+        "model_name": "pqi-publication-recovery-test",
+        "dimension": 384,
+        "record_ids": [101, 102],
+        "query_vector": [1.0] + [0.0] * 383,
+        "query_record_id": 999,
+        "top_k": 1,
+        "index_directory": str(settings.VECTOR_INDEX_DIRECTORY.resolve()),
+    }
+    script = textwrap.dedent(
+        """
+        import json
+        import sys
+        from pathlib import Path
+        import app.services.semantic.faiss_worker as worker
+
+        payload = json.load(sys.stdin)
+        first = worker.FaissSearchRequest.model_validate(payload["first"])
+        second = worker.FaissSearchRequest.model_validate(payload["second"])
+        worker.run_worker(first)
+        manifest = worker._manifest_path(first.index_directory, first.model_name)
+        original_manifest = manifest.read_bytes()
+        original_replace = worker.os.replace
+
+        def fail_manifest_publish(source, destination):
+            if Path(destination) == manifest:
+                raise OSError("simulated manifest publication failure")
+            return original_replace(source, destination)
+
+        worker.os.replace = fail_manifest_publish
+        try:
+            worker.run_worker(second)
+        except OSError:
+            pass
+        else:
+            raise AssertionError("manifest publication failure was not raised")
+        if manifest.read_bytes() != original_manifest:
+            raise AssertionError("previous manifest was not preserved")
+
+        worker.os.replace = original_replace
+        result = worker.run_worker(second)
+        if result["results"][0]["record_id"] != 102:
+            raise AssertionError("new vector generation was not recovered")
+        """
+    )
+    first_request = {
+        **request_base,
+        "vectors": _worker_vectors(False),
+    }
+    second_request = {
+        **request_base,
+        "vectors": _worker_vectors(True),
+    }
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        input=json.dumps({"first": first_request, "second": second_request}),
+        capture_output=True,
+        check=False,
+        cwd=Path(__file__).resolve().parents[1],
+        text=True,
+        timeout=60,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+
+def test_similarity_endpoint_returns_controlled_error_for_faiss_worker_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail_search(*_args: object, **_kwargs: object) -> None:
+        raise FaissWorkerError("FAISS worker failed: controlled test failure")
+
+    monkeypatch.setattr(semantic_endpoint, "search_similar_records", fail_search)
+
+    with pytest.raises(HTTPException) as exception:
+        semantic_endpoint.find_similar_records(1, session=cast(Session, None))
+
+    assert exception.value.status_code == 503
+    assert exception.value.detail == "FAISS worker failed: controlled test failure"
 
 
 def test_real_local_embeddings_persist_faiss_and_complete_quality_workflow(
