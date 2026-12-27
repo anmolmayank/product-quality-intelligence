@@ -1,11 +1,15 @@
 
 from logging.config import fileConfig
+from typing import Any
 
 from alembic import context
+from alembic.autogenerate.api import AutogenContext
 from sqlalchemy import engine_from_config, pool
 
+import app.models  # noqa: F401 - register all mapped models with Base.metadata
 from app.core.config import get_settings
 from app.db.base import Base
+from app.models.upload_batch import UTCDateTime
 
 # Alembic configuration object.
 config = context.config
@@ -28,6 +32,13 @@ config.set_main_option(
 target_metadata = Base.metadata
 
 
+def render_item(type_: str, obj: Any, autogen_context: AutogenContext) -> str | bool:
+    """Render the custom UTC type as its portable SQLAlchemy implementation."""
+    if type_ == "type" and isinstance(obj, UTCDateTime):
+        return "sa.DateTime(timezone=True)"
+    return False
+
+
 def run_migrations_offline() -> None:
     """Run migrations without creating a database connection."""
 
@@ -37,6 +48,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
+        render_item=render_item,
     )
 
     with context.begin_transaction():
@@ -57,6 +69,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            render_item=render_item,
         )
 
         with context.begin_transaction():
