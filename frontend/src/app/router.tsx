@@ -9,12 +9,36 @@ const DashboardPlaceholder = lazy(() =>
     ({ DashboardPlaceholder: page }) => ({ default: page }),
   ),
 )
-const PagePlaceholder = lazy(() =>
-  import('../components/common/PagePlaceholder').then(({ PagePlaceholder: page }) => ({
-    default: page,
-  })),
+const IngestionPage = lazy(() =>
+  import('../features/ingestion/IngestionPage').then(
+    ({ IngestionPage: page }) => ({ default: page }),
+  ),
 )
-
+const RecordsPage = lazy(() =>
+  import('../features/records/RecordsPage').then(
+    ({ RecordsPage: page }) => ({ default: page }),
+  ),
+)
+const SemanticPage = lazy(() =>
+  import('../features/semantic/SemanticPage').then(
+    ({ SemanticPage: page }) => ({ default: page }),
+  ),
+)
+const RisksPage = lazy(() =>
+  import('../features/risks/RisksPage').then(
+    ({ RisksPage: page }) => ({ default: page }),
+  ),
+)
+const RootCausePage = lazy(() =>
+  import('../features/root-cause/RootCausePage').then(
+    ({ RootCausePage: page }) => ({ default: page }),
+  ),
+)
+const CapaPage = lazy(() =>
+  import('../features/capa/CapaPage').then(
+    ({ CapaPage: page }) => ({ default: page }),
+  ),
+)
 function PageLoading() {
   return (
     <div className="pqi-page-loading" role="status" aria-label="Loading page">
@@ -23,45 +47,60 @@ function PageLoading() {
   )
 }
 
-const temporarySections = [
-  {
-    path: 'ingestion',
-    title: 'Ingestion',
-    description: 'CSV ingestion workflows will be available here.',
-  },
-  {
-    path: 'records',
-    title: 'Records',
-    description: 'Product quality records will be available here.',
-  },
-  {
-    path: 'semantic',
-    title: 'Semantic Analysis',
-    description: 'Semantic analysis tools will be available here.',
-  },
-  {
-    path: 'risks',
-    title: 'Risk Assessment',
-    description: 'Quality risk assessments will be available here.',
-  },
-  {
-    path: 'root-cause',
-    title: 'Root Cause Analysis',
-    description: 'Evidence-based root-cause analyses will be available here.',
-  },
-  {
-    path: 'capa',
-    title: 'CAPA',
-    description: 'Corrective and preventive actions will be available here.',
-  },
-] as const
-
 export function AppRouter() {
   return (
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<AppShell />}>
-          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route index element={<Navigate to="/ingestion" replace />} />
+          <Route
+            path="ingestion"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <IngestionPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="records"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <RecordsPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="semantic"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <SemanticPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="risks"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <RisksPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="root-cause"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <RootCausePage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="capa"
+            element={
+              <Suspense fallback={<PageLoading />}>
+                <CapaPage />
+              </Suspense>
+            }
+          />
           <Route
             path="dashboard"
             element={
@@ -70,17 +109,6 @@ export function AppRouter() {
               </Suspense>
             }
           />
-          {temporarySections.map(({ path, title, description }) => (
-            <Route
-              key={path}
-              path={path}
-              element={
-                <Suspense fallback={<PageLoading />}>
-                  <PagePlaceholder title={title} description={description} />
-                </Suspense>
-              }
-            />
-          ))}
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Routes>

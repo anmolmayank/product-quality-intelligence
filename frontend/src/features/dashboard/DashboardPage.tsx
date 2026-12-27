@@ -1,5 +1,8 @@
 import { Alert, Button, Empty, Space, Typography } from 'antd'
 import { normalizeApiError } from '../../services/api/client'
+import { CapaOverview } from './components/CapaOverview'
+import { ParetoChart } from './components/ParetoChart'
+import { RecentBatches } from './components/RecentBatches'
 import { SeverityChart } from './components/SeverityChart'
 import { SummaryMetrics } from './components/SummaryMetrics'
 import { TrendsChart } from './components/TrendsChart'
@@ -11,7 +14,7 @@ export function DashboardPage() {
 
   return (
     <main aria-labelledby="dashboard-title">
-      <Space direction="vertical" size="large" style={{ display: 'flex' }}>
+      <Space orientation="vertical" size="large" style={{ display: 'flex' }}>
         <header>
           <Typography.Title id="dashboard-title" level={1}>
             Dashboard
@@ -39,7 +42,7 @@ export function DashboardPage() {
                 </Button>
               }
               description={normalizeApiError(error).message}
-              message="Unable to load dashboard metrics"
+              title="Unable to load dashboard metrics"
               showIcon
               type="error"
             />
@@ -58,6 +61,9 @@ export function DashboardPage() {
 
         <TrendsChart />
         <SeverityChart />
+        <ParetoChart />
+        <CapaOverview />
+        <RecentBatches />
       </Space>
     </main>
   )

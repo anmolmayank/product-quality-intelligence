@@ -18,9 +18,9 @@ interface AppSidebarProps {
 }
 
 const navigationItems: NonNullable<MenuProps['items']> = [
+  { key: '/ingestion', icon: <InboxOutlined />, label: 'Data Ingestion' },
   { key: '/dashboard', icon: <BarChartOutlined />, label: 'Dashboard' },
-  { key: '/ingestion', icon: <InboxOutlined />, label: 'Ingestion' },
-  { key: '/records', icon: <FileSearchOutlined />, label: 'Records' },
+  { key: '/records', icon: <FileSearchOutlined />, label: 'Source Records' },
   { key: '/semantic', icon: <ClusterOutlined />, label: 'Semantic Analysis' },
   { key: '/risks', icon: <WarningOutlined />, label: 'Risk Assessment' },
   {
@@ -65,7 +65,7 @@ export function AppSidebar({ isMobile, open, onClose }: AppSidebarProps) {
         className="pqi-mobile-sidebar"
         title={<SidebarBrand />}
         placement="left"
-        width={pqiTokens.spacing.sidebarWidth}
+        size={pqiTokens.spacing.sidebarWidth}
         open={open}
         onClose={onClose}
         styles={{ body: { padding: 0 } }}

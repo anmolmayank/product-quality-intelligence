@@ -140,7 +140,7 @@ export function TrendsChart() {
             </Button>
           }
           description={normalizeApiError(error).message}
-          message="Unable to load quality trends"
+          title="Unable to load quality trends"
           showIcon
           type="error"
         />

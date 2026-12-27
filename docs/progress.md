@@ -2,9 +2,9 @@
 
 ## Current Status
 
-The local backend workflows are implemented. The React dashboard remains
-unimplemented. Runtime and test dependencies are declared in `backend/requirements.txt`
-and `backend/requirements-dev.txt`.
+The local backend workflows and primary React application workspaces are implemented.
+Runtime and test dependencies are declared in `backend/requirements.txt` and
+`backend/requirements-dev.txt`.
 
 ## Verified
 
@@ -29,6 +29,20 @@ and `backend/requirements-dev.txt`.
   supported severities, including zero-count categories.
 - [x] Recent ingestion batches are paginated newest-first with stable ordering and
   concise file summaries.
+- [x] Frontend ingestion workspace supports CSV upload, batch history/details, and
+  retrying eligible files.
+- [x] Dashboard displays summary, trend, severity, Pareto, CAPA, and recent-batch
+  data from existing API contracts.
+- [x] Source-record browsing supports pagination, search, source type, duplicate,
+  fingerprint, and cluster filters, with record detail and drill-down links.
+- [x] Semantic similarity, embedding generation, cluster rebuild/list/detail, and
+  risk assessment workflows are connected to local API endpoints.
+- [x] Root-cause analyses support evidence-backed 5-Why display and human review;
+  CAPA actions support creation from approved analyses, history, and lifecycle
+  transitions with verification evidence.
+- [x] Frontend production build, ESLint, and `git diff --check` pass. The build
+  reports a large-chunk warning; the main JavaScript chunk is approximately 717 kB
+  minified. No frontend test runner is configured.
 - [x] Complete thread-limited backend suite: 64 passed in one pytest process.
 
 ## Native Runtime Note
@@ -58,7 +72,8 @@ is not part of the mocked workflow test.
 
 ## Remaining Work
 
-- [ ] Integrate the React dashboard with the ingestion, record, risk, root-cause,
-  and CAPA API contracts.
+- [ ] Add and run frontend automated/component and browser-level workflow tests.
+- [ ] Add severity filtering to the source-record API if that filter is required by
+  the product UI; the current backend record-list contract does not support it.
 - [ ] Benchmark 1,000 records with the actual embedding model and report each stage.
 - [ ] Validate full Ollama causal analysis with representative synthetic evidence.

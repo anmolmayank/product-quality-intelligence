@@ -68,7 +68,7 @@ export function SeverityChart() {
             </Button>
           }
           description={normalizeApiError(error).message}
-          message="Unable to load severity distribution"
+          title="Unable to load severity distribution"
           showIcon
           type="error"
         />
