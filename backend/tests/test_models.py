@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,57 @@ def test_relationships_and_utc_timestamps(engine: Engine) -> None:
         assert source_file.source_records == [record]
 
 
+def test_timestamps_round_trip_as_utc_aware_values(engine: Engine) -> None:
+    non_utc_timestamp = datetime(
+        2025,
+        1,
+        2,
+        12,
+        30,
+        tzinfo=timezone(timedelta(hours=5, minutes=30)),
+    )
+    expected_utc = non_utc_timestamp.astimezone(timezone.utc)
+
+    with Session(engine) as session:
+        batch, source_file = create_batch_file(session)
+        batch.created_at = non_utc_timestamp
+        batch.completed_at = non_utc_timestamp
+        source_file.uploaded_at = non_utc_timestamp
+
+        job = IngestionJob(
+            source_file=source_file,
+            attempt_number=1,
+            started_at=non_utc_timestamp,
+            completed_at=non_utc_timestamp,
+            created_at=non_utc_timestamp,
+        )
+        record = SourceRecord(
+            source_file=source_file,
+            row_number=1,
+            record_type="defect_report",
+            original_description="UTC round-trip test",
+            content_fingerprint="e" * 64,
+            created_at=non_utc_timestamp,
+        )
+        session.add_all([job, record])
+        session.commit()
+
+        for entity in (batch, source_file, job, record):
+            session.refresh(entity)
+
+        timestamps = (
+            batch.created_at,
+            batch.completed_at,
+            source_file.uploaded_at,
+            job.started_at,
+            job.completed_at,
+            job.created_at,
+            record.created_at,
+        )
+        assert all(timestamp == expected_utc for timestamp in timestamps)
+        assert all(timestamp.tzinfo == timezone.utc for timestamp in timestamps)
+
+
 def test_multiple_attempts_and_unique_attempt_number(engine: Engine) -> None:
     with Session(engine) as session:
         _, source_file = create_batch_file(session)
@@ -120,13 +172,59 @@ def test_duplicate_and_independent_record_relationships(engine: Engine) -> None:
             duplicate_of_id=original.id,
             is_duplicate=True,
         )
-        independent = create_record(session, source_file, 1, "Independent defect")
+        independent = create_record(session, source_file, 3, "Independent defect")
         session.commit()
 
         assert duplicate.duplicate_of is original
         assert original.duplicate_submissions == [duplicate]
         assert independent.is_duplicate is False
         assert independent.duplicate_of is None
+
+
+def test_source_file_row_number_must_be_unique(engine: Engine) -> None:
+    with Session(engine) as session:
+        _, source_file = create_batch_file(session)
+        create_record(session, source_file, 1, "First row")
+        session.add(
+            SourceRecord(
+                source_file=source_file,
+                row_number=1,
+                record_type="defect_report",
+                original_description="Conflicting row",
+                content_fingerprint="f" * 64,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            session.commit()
+
+
+def test_original_record_with_duplicate_submissions_cannot_be_deleted(
+    engine: Engine,
+) -> None:
+    with Session(engine) as session:
+        _, source_file = create_batch_file(session)
+        original = create_record(session, source_file, 1, "Original defect")
+        duplicate = create_record(
+            session,
+            source_file,
+            2,
+            "Duplicate defect",
+            duplicate_of_id=original.id,
+            is_duplicate=True,
+        )
+        original_id = original.id
+        duplicate_id = duplicate.id
+        session.commit()
+
+        session.delete(original)
+        with pytest.raises(IntegrityError):
+            session.flush()
+        session.rollback()
+
+        retained_duplicate = session.get(SourceRecord, duplicate_id)
+        assert retained_duplicate is not None
+        assert retained_duplicate.duplicate_of_id == original_id
+        assert retained_duplicate.duplicate_of is not None
 
 
 def test_deleting_evidence_is_restricted_by_foreign_keys(engine: Engine) -> None:

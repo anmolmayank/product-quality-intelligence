@@ -3,17 +3,17 @@ from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
-from app.models.upload_batch import utc_now
+from app.models.upload_batch import UTCDateTime, utc_now
 
 
 class SourceRecord(Base):
@@ -47,6 +47,11 @@ class SourceRecord(Base):
         CheckConstraint(
             "duplicate_of_id IS NULL OR duplicate_of_id != id",
             name="ck_source_records_not_self_duplicate",
+        ),
+        UniqueConstraint(
+            "source_file_id",
+            "row_number",
+            name="uq_source_records_file_row",
         ),
         Index(
             "ix_source_records_content_fingerprint",
@@ -107,7 +112,7 @@ class SourceRecord(Base):
     )
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
         default=utc_now,
     )
@@ -127,4 +132,5 @@ class SourceRecord(Base):
     duplicate_submissions: Mapped[list["SourceRecord"]] = relationship(
         foreign_keys=[duplicate_of_id],
         back_populates="duplicate_of",
+        passive_deletes="all",
     )

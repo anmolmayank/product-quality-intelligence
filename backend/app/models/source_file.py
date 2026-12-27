@@ -3,7 +3,6 @@ from datetime import datetime
 
 from sqlalchemy import (
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Integer,
     String,
@@ -11,7 +10,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
-from app.models.upload_batch import utc_now
+from app.models.upload_batch import UTCDateTime, utc_now
 
 
 class SourceFile(Base):
@@ -95,7 +94,7 @@ class SourceFile(Base):
     )
 
     uploaded_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime(),
         nullable=False,
         default=utc_now,
     )
